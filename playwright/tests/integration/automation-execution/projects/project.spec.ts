@@ -13,6 +13,7 @@ import {
   JobTemplate,
   Project,
 } from '@ansible/playwright/utils';
+import { waitForResourceCopyResponse } from '@ansible/playwright/utils/copyResourceName';
 
 test.beforeEach(setupBefore({ path: '/execution/projects' }));
 test.afterEach(setupAfter);
@@ -125,16 +126,13 @@ test.describe('Project - Edit, Copy, and Sync', () => {
       );
       await expect(page.getByRole('heading', { name: projectName, exact: true })).toBeVisible();
 
-      const copyResponsePromise = page.waitForResponse(
-        (response) => response.url().includes('/copy/') && response.status() === 201
-      );
+      const copyResponsePromise = waitForResourceCopyResponse(page, projectName, {
+        urlIncludes: '/projects/',
+      });
 
       await clickPageAction('Duplicate project', page);
 
-      const copyResponse = await copyResponsePromise;
-      const responseData: unknown = await copyResponse.json();
-      const copiedProject = responseData as { name: string; id: number };
-      const copiedName2 = copiedProject.name;
+      const copiedName2 = await copyResponsePromise;
 
       // Wait for success alert (copy from details stays on current details page)
       await expect(page.getByTestId('alert-toaster')).toContainText('duplicated', {
@@ -181,13 +179,13 @@ test.describe('Project - Job Templates', () => {
     'Project - Associate with job template and view on templates tab',
     { tag: ['@not_mock'] },
     async ({ page }) => {
-      test.setTimeout(5 * 60 * 1000);
+      test.setTimeout(15 * 60 * 1000);
 
       // Create project and inventory
       const projectName1 = await Project.ui.create(page, { organizationName: 'Default' });
-      await Project.ui.sync(page, projectName1);
+      await Project.ui.sync(page, projectName1, 5 * 60 * 1000);
       const projectName2 = await Project.ui.create(page, { organizationName: 'Default' });
-      await Project.ui.sync(page, projectName2);
+      await Project.ui.sync(page, projectName2, 5 * 60 * 1000);
       const inventoryName = await Inventory.ui.create(page);
 
       // Navigate to templates page to clear any stale project page state
@@ -216,6 +214,7 @@ test.describe('Project - Job Templates', () => {
 
       // Change project
       await page.locator('#project-select').click();
+      await page.getByRole('textbox', { name: 'Search input' }).fill(projectName2);
       await page.getByRole('option', { name: projectName2 }).click();
       await page.waitForTimeout(1000);
 

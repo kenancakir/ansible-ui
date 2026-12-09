@@ -260,6 +260,11 @@ export function useSaveVisualizer(templateId: string) {
 
         if (!newNode.id) return;
         const newNodeId = newNode.id.toString();
+        reconcileLaunchDataSnapshot({
+          node,
+          workflowNode: newNode,
+          patchPayload: createNodePayload,
+        });
         // For new nodes the node already exists on the correct template, so
         // only associations are needed (nothing to disassociate on a brand new node).
         await processLabels(newNodeId, launch_data, 'associate');
@@ -326,7 +331,9 @@ export function useSaveVisualizer(templateId: string) {
 
           setValue('all_parents_must_converge', resource.all_parents_must_converge);
           setValue('identifier', resource.identifier);
-          setValue('unified_job_template', unified_job_template.id);
+          if (launch_data?.original?.isTemplateChange) {
+            setValue('unified_job_template', unified_job_template.id);
+          }
 
           // Prompt values
           setValue('diff_mode', launch_data?.diff_mode, true);
@@ -368,25 +375,37 @@ export function useSaveVisualizer(templateId: string) {
           await processInstanceGroups(nodeId, launch_data, 'disassociate');
           await processCredentials(nodeId, launch_data, 'disassociate');
 
-          // Clear extra_data in a separate PATCH before changing the template.
-          // AWX ignores extra_data updates when unified_job_template changes in
-          // the same request because the old template's ask_variables_on_launch
-          // flag governs field writability during validation.
-          if (
-            launch_data?.original?.isTemplateChange &&
+          const persistedExtraData = launch_data?.original?.extra_data ?? resource.extra_data;
+          const hasPersistedExtraData = Object.keys(persistedExtraData ?? {}).length > 0;
+          const clearsExtraData =
             'extra_data' in updatedNodePayload &&
-            Object.keys(updatedNodePayload.extra_data as object).length === 0
-          ) {
-            await patchWorkflowNode(awxAPI`/workflow_job_template_nodes/${nodeId}/`, {
-              extra_data: {},
-            });
+            Object.keys(updatedNodePayload.extra_data as object).length === 0;
+
+          if (launch_data?.original?.isTemplateChange && clearsExtraData) {
+            // Empty persisted data needs no clear; stale variables must be cleared before changing templates.
+            if (hasPersistedExtraData) {
+              const clearedNode = await patchWorkflowNode(
+                awxAPI`/workflow_job_template_nodes/${nodeId}/`,
+                { extra_data: {} }
+              );
+              reconcileLaunchDataSnapshot({
+                node,
+                workflowNode: clearedNode,
+                patchPayload: { extra_data: {} },
+              });
+            }
             delete updatedNodePayload.extra_data;
           }
 
-          await patchWorkflowNode(
+          const updatedNode = await patchWorkflowNode(
             awxAPI`/workflow_job_template_nodes/${nodeId}/`,
             updatedNodePayload
           );
+          reconcileLaunchDataSnapshot({
+            node,
+            workflowNode: updatedNode,
+            patchPayload: updatedNodePayload,
+          });
 
           // Associate new resources AFTER patching the template. The new template must be
           // in place before AWX will accept associations (e.g. ask_credential_on_launch=true).
@@ -621,6 +640,53 @@ export function useSaveVisualizer(templateId: string) {
   ]);
 }
 
+interface ReconcileLaunchDataSnapshotOptions {
+  node: GraphNode;
+  workflowNode: Partial<WorkflowNode> | undefined;
+  patchPayload: Partial<CreateWorkflowNodePayload>;
+}
+
+function reconcileLaunchDataSnapshot({
+  node,
+  workflowNode,
+  patchPayload,
+}: ReconcileLaunchDataSnapshotOptions) {
+  const persistedExtraData =
+    workflowNode?.extra_data ??
+    ('extra_data' in patchPayload
+      ? (patchPayload.extra_data as WorkflowNode['extra_data'])
+      : undefined);
+  const persistedTemplateId =
+    workflowNode?.summary_fields?.unified_job_template?.id ?? patchPayload.unified_job_template;
+
+  if (persistedExtraData === undefined && persistedTemplateId === undefined) {
+    return;
+  }
+
+  action(() => {
+    const currentNodeData = node.getData() as GraphNodeData;
+    const currentTemplateId =
+      currentNodeData.resource.summary_fields?.unified_job_template?.id ??
+      patchPayload.unified_job_template;
+    const isTemplateChange =
+      persistedTemplateId === undefined || currentTemplateId === undefined
+        ? undefined
+        : persistedTemplateId !== currentTemplateId;
+    node.setData({
+      ...currentNodeData,
+      launch_data: {
+        ...currentNodeData.launch_data,
+        original: {
+          ...currentNodeData.launch_data?.original,
+          ...(persistedExtraData === undefined ? {} : { extra_data: { ...persistedExtraData } }),
+          ...(persistedTemplateId === undefined ? {} : { template_id: persistedTemplateId }),
+          ...(isTemplateChange === undefined ? {} : { isTemplateChange }),
+        },
+      },
+    });
+  })();
+}
+
 export function toKeyedObject(
   key: string,
   value: string | number | undefined | null
@@ -650,12 +716,10 @@ const useProcessLabels = () => {
 
   return useCallback(
     async (nodeId: string, launch_data: GraphNodeData['launch_data'], phase: ProcessPhase) => {
-      const hasLabelsPrompt =
-        launch_data?.original?.launch_config?.ask_labels_on_launch ||
-        (launch_data?.labels && launch_data?.labels?.length > 0);
+      const askLabelsOnLaunch = Boolean(launch_data?.original?.launch_config?.ask_labels_on_launch);
       const existingLabels = launch_data?.original?.labels;
 
-      if (hasLabelsPrompt) {
+      if (askLabelsOnLaunch) {
         const { added, removed } = getAddedAndRemoved(
           launch_data?.original?.labels || [],
           launch_data?.labels || ([] as Label[])
@@ -702,12 +766,12 @@ const useProcessInstanceGroups = () => {
 
   return useCallback(
     async (nodeId: string, launch_data: GraphNodeData['launch_data'], phase: ProcessPhase) => {
-      const hasInstanceGroupsPrompt =
-        launch_data?.original?.launch_config?.ask_instance_groups_on_launch ||
-        (launch_data?.instance_groups && launch_data?.instance_groups?.length > 0);
+      const askInstanceGroupsOnLaunch = Boolean(
+        launch_data?.original?.launch_config?.ask_instance_groups_on_launch
+      );
       const existingInstanceGroups = launch_data?.original?.instance_groups;
 
-      if (hasInstanceGroupsPrompt) {
+      if (askInstanceGroupsOnLaunch) {
         const { added, removed } = getAddedAndRemoved(
           launch_data?.original?.instance_groups || [],
           launch_data?.instance_groups ? launch_data.instance_groups : ([] as { id: number }[])
@@ -753,11 +817,14 @@ const useProcessCredentials = () => {
 
   return useCallback(
     async (nodeId: string, launch_data: GraphNodeData['launch_data'], phase: ProcessPhase) => {
+      const askCredentialOnLaunch = Boolean(
+        launch_data?.original?.launch_config?.ask_credential_on_launch
+      );
       const promptCredentials = launch_data?.credentials || [];
       const templateCredentials = launch_data?.original?.launch_config?.defaults?.credentials || [];
       const nodeCredentials = launch_data?.original?.credentials || [];
 
-      if (launch_data?.credentials) {
+      if (askCredentialOnLaunch && launch_data?.credentials) {
         const { added, removed } = getAddedAndRemovedCredentials(
           nodeCredentials,
           promptCredentials,
@@ -782,6 +849,15 @@ const useProcessCredentials = () => {
             )
           );
         }
+      } else if (!askCredentialOnLaunch && nodeCredentials.length > 0 && phase === 'disassociate') {
+        await Promise.all(
+          nodeCredentials.map((credential: { id: number }) =>
+            postDisassociate(awxAPI`/workflow_job_template_nodes/${nodeId}/credentials/`, {
+              id: credential.id,
+              disassociate: true,
+            })
+          )
+        );
       }
     },
     [postDisassociate, postAssociateCredential]

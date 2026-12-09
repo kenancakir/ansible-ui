@@ -11,8 +11,9 @@ import { PageFormGroup } from '@ansible/ansible-ui-framework/PageForm/Inputs/Pag
 import { PageFormSection } from '@ansible/ansible-ui-framework/PageForm/Utils/PageFormSection';
 import { useURLSearchParams } from '@ansible/ansible-ui-framework/components/useURLSearchParams';
 import { useGet } from '@ansible/common-ui/crud/useGet';
+import { useOptions } from '@ansible/common-ui/crud/useOptions';
 import { usePostRequest } from '@ansible/common-ui/crud/usePostRequest';
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useFormContext, useWatch } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
@@ -24,91 +25,33 @@ import {
   MultipleChoiceFieldType,
 } from '../../../common/MultipleChoiceField';
 import { awxAPI } from '../../../common/api/awx-utils';
+import { surveySpecOptionsToPageFormData } from '../../../common/surveySpecOptions';
+import { ActionsResponse, OptionsResponse } from '../../../interfaces/OptionsResponse';
 import { Spec, Survey } from '../../../interfaces/Survey';
 import { AwxRoute } from '../../../main/AwxRoutes';
+import {
+  SurveyConditions,
+  getConditionalFormValues,
+  toConditionalSpecFields,
+} from './SurveyConditionsEditor';
+import {
+  getFormattedChoices,
+  isMultiSelect,
+  validateMax,
+  validateMin,
+} from './TemplateSurveyValidation';
+
+export {
+  isLengthType,
+  type ValidateMinMaxOptions,
+  validateMax,
+  validateMin,
+} from './TemplateSurveyValidation';
 
 type ResourceType = 'job_templates' | 'workflow_job_templates';
 
 const minDefault = 0;
 const maxDefault = 1024;
-
-const isMultiSelect = (type: string) => type === 'multiselect' || type === 'multiplechoice';
-
-function getFormattedChoices(question: Spec | undefined): ChoiceOption[] | undefined {
-  if (!question || !isMultiSelect(question.type)) return undefined;
-
-  const choices = Array.isArray(question.choices) ? question.choices : question.choices.split('\n');
-
-  let defaults;
-  if (Array.isArray(question.default)) {
-    defaults = question.default;
-  } else if (question.default) {
-    defaults = question.default.toString().split('\n');
-  } else {
-    defaults = null;
-  }
-
-  return choices.map((c, i) => ({
-    name: c,
-    default: defaults?.includes(c) ?? false,
-    id: i.toString(),
-  }));
-}
-/** Options for min/max validation */
-export interface ValidateMinMaxOptions {
-  minRaw: number | null | undefined;
-  maxRaw: number | null | undefined;
-  isLengthType: boolean;
-}
-
-/** Validates the minimum value field in a survey question */
-export function validateMin(
-  options: ValidateMinMaxOptions,
-  t: (key: string) => string
-): string | undefined {
-  const { minRaw, maxRaw, isLengthType } = options;
-  const min = Number(minRaw);
-  const max = Number(maxRaw);
-
-  if (minRaw === null || minRaw === undefined) {
-    return isLengthType
-      ? t('Minimum length must be a valid number.')
-      : t('Minimum must be a valid number.');
-  }
-  if (min > max) {
-    return isLengthType
-      ? t('Minimum length must be less than or equal to maximum length.')
-      : t('Minimum must be less than or equal to maximum.');
-  }
-  return undefined;
-}
-
-/** Validates the maximum value field in a survey question */
-export function validateMax(
-  options: ValidateMinMaxOptions,
-  t: (key: string) => string
-): string | undefined {
-  const { minRaw, maxRaw, isLengthType } = options;
-  const min = Number(minRaw);
-  const max = Number(maxRaw);
-
-  if (maxRaw === null || maxRaw === undefined) {
-    return isLengthType
-      ? t('Maximum length must be a valid number.')
-      : t('Maximum must be a valid number.');
-  }
-  if (max < min) {
-    return isLengthType
-      ? t('Maximum length must be greater than or equal to minimum length.')
-      : t('Maximum must be greater than or equal to minimum.');
-  }
-  return undefined;
-}
-
-/** Determines if the answer type uses length-based validation */
-export function isLengthType(answerType: string): boolean {
-  return ['text', 'textarea', 'password'].includes(answerType);
-}
 
 export function EditTemplateSurveyForm({ resourceType }: { resourceType: ResourceType }) {
   const [searchParams] = useURLSearchParams();
@@ -156,12 +99,16 @@ export function TemplateSurveyForm(props: IProps) {
 
   if (!questionVariable && mode !== 'add') pageNavigateSurveyRoute();
 
-  const {
-    error,
-    data: survey,
-    isLoading,
-    refresh,
-  } = useGet<Survey>(awxAPI`/${resourceType}/${id ?? ''}/survey_spec/`);
+  const surveySpecUrl = awxAPI`/${resourceType}/${id ?? ''}/survey_spec/`;
+
+  const { error, data: survey, isLoading, refresh } = useGet<Survey>(surveySpecUrl);
+
+  const { data: surveySpecOptions } = useOptions<OptionsResponse<ActionsResponse>>(surveySpecUrl);
+  const surveyOptionsData = useMemo(
+    () => surveySpecOptionsToPageFormData(surveySpecOptions),
+    [surveySpecOptions]
+  );
+  const surveyVariables = useMemo(() => survey?.spec?.map((s) => s.variable) ?? [], [survey?.spec]);
 
   if (error) return <AwxError error={error} handleRefresh={refresh} />;
 
@@ -198,6 +145,7 @@ export function TemplateSurveyForm(props: IProps) {
     choices: question?.choices ?? [],
     formattedChoices,
     new_question: !question,
+    ...getConditionalFormValues(question),
   };
 
   const onSubmit: PageFormSubmitHandler<FormSpec & { 'add-choice'?: string }> = async (
@@ -243,6 +191,7 @@ export function TemplateSurveyForm(props: IProps) {
       question_name: newQuestion.question_name,
       question_description: newQuestion.question_description,
       choices: newQuestion.choices,
+      ...toConditionalSpecFields(newQuestion),
     };
 
     const isDuplicate = updatedSurvey.spec.some((q) => q.variable === newQuestion.variable);
@@ -307,16 +256,23 @@ export function TemplateSurveyForm(props: IProps) {
       submitText={mode === 'add' ? t('Create survey question') : t('Save survey question')}
       defaultValue={initialValues}
       disableSubmitOnEnter
+      optionsData={surveyOptionsData}
     >
-      <TemplateSurveyInputs />
+      <TemplateSurveyInputs surveyVariables={surveyVariables} />
     </AwxPageForm>
   );
 }
 
-function TemplateSurveyInputs() {
+function TemplateSurveyInputs({ surveyVariables }: Readonly<{ surveyVariables: string[] }>) {
   const { t } = useTranslation();
 
   const answerType = useWatch({ name: 'type' }) as string;
+  const currentVariable = useWatch({ name: 'variable' }) as string;
+
+  const otherVariables = useMemo(
+    () => surveyVariables.filter((v) => v !== currentVariable),
+    [surveyVariables, currentVariable]
+  );
 
   return (
     <>
@@ -380,6 +336,27 @@ function TemplateSurveyInputs() {
           name="required"
         />
       </PageFormGroup>
+
+      <PageFormTextInput
+        id="question-category"
+        name="category"
+        type="text"
+        label={t`Category`}
+        placeholder={t('Enter category name')}
+        labelHelp={t`Group this question under a category heading.`}
+      />
+
+      <PageFormTextInput
+        id="question-page"
+        name="page"
+        type="number"
+        min={1}
+        label={t`Page`}
+        placeholder="1"
+        labelHelp={t`Which wizard page this question appears on. Questions on different pages become separate wizard steps.`}
+      />
+
+      {otherVariables.length > 0 && <SurveyConditions otherVariables={otherVariables} />}
 
       {answerType && <SelectedAnswerType answer={answerType} />}
     </>

@@ -7,14 +7,9 @@ metadata:
     build.appstudio.redhat.com/target_branch: '{{target_branch}}'
     pipelinesascode.tekton.dev/cancel-in-progress: 'false'
     pipelinesascode.tekton.dev/max-keep-runs: '3'
-    pipelinesascode.tekton.dev/on-cel-expression:
-      event == "push" && target_branch
-      == "devel" && ( "frontend/hub/***".pathChanged() || "frontend/common/***".pathChanged()
-      || "framework/***".pathChanged() || ".tekton/aap-ui-hub-frontend-push.yaml".pathChanged()
-      || "build-tools/Dockerfile".pathChanged() || "package.json".pathChanged()
-      || "package-lock.json".pathChanged() )
+    pipelinesascode.tekton.dev/on-cel-expression: event == "push" && target_branch == "devel" && ( "frontend/hub/***".pathChanged() || "frontend/common/***".pathChanged() || "framework/***".pathChanged() || ".tekton/aap-ui-hub-frontend-push.yaml".pathChanged() || "build-tools/Dockerfile".pathChanged() || "package.json".pathChanged() || "package-lock.json".pathChanged() )
     pipelinesascode.tekton.dev/target-namespace: ansible-automationhu-tenant
-  creationTimestamp: null
+  creationTimestamp:
   labels:
     appstudio.openshift.io/application: automation-hub-main
     appstudio.openshift.io/component: aap-ui-hub-frontend
@@ -55,15 +50,11 @@ spec:
         name: output-image
         type: string
       - default: .
-        description:
-          Path to the source code of an application's component from where
-          to build image.
+        description: Path to the source code of an application's component from where to build image.
         name: path-context
         type: string
       - default: Dockerfile
-        description:
-          Path to the Dockerfile inside the context specified by parameter
-          path-context
+        description: Path to the Dockerfile inside the context specified by parameter path-context
         name: dockerfile
         type: string
       - default: 'false'
@@ -79,9 +70,7 @@ spec:
         name: prefetch-input
         type: string
       - default: ''
-        description:
-          Image tag expiration time, time values could be something like
-          1h, 2d, 3w for hours, days, and weeks, respectively.
+        description: Image tag expiration time, time values could be something like 1h, 2d, 3w for hours, days, and weeks, respectively.
         name: image-expires-after
         type: string
       - default: 'false'
@@ -93,9 +82,7 @@ spec:
         name: build-image-index
         type: string
       - default: docker
-        description:
-          The format for the resulting image's mediaType. Valid values are
-          oci or docker.
+        description: The format for the resulting image's mediaType. Valid values are oci or docker.
         name: buildah-format
         type: string
       - default: 'false'
@@ -110,9 +97,7 @@ spec:
         name: build-args-file
         type: string
       - default: 'false'
-        description:
-          Whether to enable privileged mode, should be used only with remote
-          VMs
+        description: Whether to enable privileged mode, should be used only with remote VMs
         name: privileged-nested
         type: string
       - name: sast-target-dirs
@@ -158,7 +143,7 @@ spec:
             - name: name
               value: init
             - name: bundle
-              value: quay.io/konflux-ci/tekton-catalog/task-init:0.4.3@sha256:4dbbfedc4edb21884fa2ad84521408d2fad090d4d34eb6c555992f8444eba40d
+              value: quay.io/konflux-ci/tekton-catalog/task-init:0.4.3@sha256:e3f908cd8ba002db70bc1264f0591c9c946fefa78678e8600fbd9eb3aac322dd
             - name: kind
               value: task
           resolver: bundles
@@ -175,7 +160,7 @@ spec:
             - name: name
               value: git-clone
             - name: bundle
-              value: quay.io/konflux-ci/tekton-catalog/task-git-clone:0.2.5@sha256:99cf4a402dd48db75df29f0c80150a4c30ed98e8e6e688e2d7f64d9b88721632
+              value: quay.io/konflux-ci/tekton-catalog/task-git-clone:0.2.6@sha256:6fe1a2546e4698868e6114689c961438871613f92fde8af9635cb4cdcd9e2175
             - name: kind
               value: task
           resolver: bundles
@@ -197,7 +182,7 @@ spec:
             - name: name
               value: prefetch-dependencies
             - name: bundle
-              value: quay.io/konflux-ci/tekton-catalog/task-prefetch-dependencies:0.9.0@sha256:c2903df1e6f768865229bdc3e81ecc72cd94aba5b88c3f8d59b8241d6d3974f7
+              value: quay.io/konflux-ci/tekton-catalog/task-prefetch-dependencies:0.11.0@sha256:9a07e8787ef8fdbe8c331d4f943e85c2e9b6ae23a29213af6076aee59ea30499
             - name: kind
               value: task
           resolver: bundles
@@ -227,8 +212,6 @@ spec:
           - name: BUILD_ARGS
             value:
               - $(params.build-args[*])
-          - name: BUILD_ARGS_FILE
-            value: $(params.build-args-file)
           - name: PRIVILEGED_NESTED
             value: $(params.privileged-nested)
           - name: SOURCE_URL
@@ -245,6 +228,9 @@ spec:
             value: $(params.rewrite-timestamp)
           - name: OMIT_HISTORY
             value: $(params.omit-history)
+          - name: BUILD_ARGS_FILES
+            value:
+              - $(params.build-args-file)
         runAfter:
           - prefetch-dependencies
         taskRef:
@@ -252,7 +238,7 @@ spec:
             - name: name
               value: buildah
             - name: bundle
-              value: quay.io/konflux-ci/tekton-catalog/task-buildah:0.11.2@sha256:3f81f6d24a58c3c60adfdd9d43e4d8d05e7d8433177fd8dd9ffabd7aaa965cf0
+              value: quay.io/konflux-ci/tekton-catalog/task-buildah:0.14.1@sha256:6f9a3d4674acb1a699a03c835bd961303fa9bf1610702114427bd46c9316fdc5
             - name: kind
               value: task
           resolver: bundles
@@ -277,7 +263,7 @@ spec:
             - name: name
               value: build-image-index
             - name: bundle
-              value: quay.io/konflux-ci/tekton-catalog/task-build-image-index:0.3.1@sha256:714a86d454203804fe14e422b4ba8d775d9ec19e5b7922cedd55ef93a3bc9166
+              value: quay.io/konflux-ci/tekton-catalog/task-build-image-index:0.4@sha256:daa950c95b818de4db643bc9d38d76abe0d0277cb4b0a7973f5dbaef5fe935b3
             - name: kind
               value: task
           resolver: bundles
@@ -294,7 +280,7 @@ spec:
             - name: name
               value: source-build
             - name: bundle
-              value: quay.io/konflux-ci/tekton-catalog/task-source-build:0.3@sha256:2cedad4914cb07bd6f9edde752d2dab739128fe3df619e72d1ac351022cc27f6
+              value: quay.io/konflux-ci/tekton-catalog/task-source-build:0.4.0@sha256:4826b7e152dd380da42574b4b3fc8f7c7fe9ee289fba702e3b411f963c8cc6d7
             - name: kind
               value: task
           resolver: bundles
@@ -319,7 +305,7 @@ spec:
             - name: name
               value: deprecated-image-check
             - name: bundle
-              value: quay.io/konflux-ci/tekton-catalog/task-deprecated-image-check:0.5@sha256:0ccc688a77e9b7b0b8973c132a1e840844137e77f887be4a0bec8893b0776872
+              value: quay.io/konflux-ci/tekton-catalog/task-deprecated-image-check:0.5@sha256:81b7cad8d5fd0148b157d622f4064f57d38aa33c142275050c8a4727d1e2144c
             - name: kind
               value: task
           resolver: bundles
@@ -328,7 +314,7 @@ spec:
             operator: in
             values:
               - 'false'
-      - name: clair-scan
+      - name: roxctl-scan
         params:
           - name: image-digest
             value: $(tasks.build-image-index.results.IMAGE_DIGEST)
@@ -339,9 +325,9 @@ spec:
         taskRef:
           params:
             - name: name
-              value: clair-scan
+              value: roxctl-scan
             - name: bundle
-              value: quay.io/konflux-ci/tekton-catalog/task-clair-scan:0.3.2@sha256:f5b4415db9ac1fba3e11d993a617e0b275d1f0ed2fc669b12c400ed848c39174
+              value: quay.io/konflux-ci/tekton-catalog/task-roxctl-scan:0.1.1@sha256:41ec2c60fa2becba661a0e5178a6a320fe90db734ccdc58e3da4707ef8645d34
             - name: kind
               value: task
           resolver: bundles
@@ -361,7 +347,7 @@ spec:
             - name: name
               value: ecosystem-cert-preflight-checks
             - name: bundle
-              value: quay.io/konflux-ci/tekton-catalog/task-ecosystem-cert-preflight-checks:0.2@sha256:42720a1e9ed1ef75b615a03e521d01e3ce7ca67c995366a374a58e1307986c58
+              value: quay.io/konflux-ci/tekton-catalog/task-ecosystem-cert-preflight-checks:0.2@sha256:43604d0997721bf995d98ef09d4911a9e7fdbb4f96ffa577fb942b6c864e22d1
             - name: kind
               value: task
           resolver: bundles
@@ -385,7 +371,7 @@ spec:
             - name: name
               value: sast-snyk-check
             - name: bundle
-              value: quay.io/konflux-ci/tekton-catalog/task-sast-snyk-check:0.5@sha256:2dc0d6daaf04eb3ae223be8b9eb82b035963a1e5548425f7828dc332c3d65a2b
+              value: quay.io/konflux-ci/tekton-catalog/task-sast-snyk-check:0.5.1@sha256:39471f734490cc9ece54b7ade88e163bec9eb751536c01ad1d6251a1e02c1663
             - name: kind
               value: task
           resolver: bundles
@@ -410,7 +396,7 @@ spec:
             - name: name
               value: clamav-scan
             - name: bundle
-              value: quay.io/konflux-ci/tekton-catalog/task-clamav-scan:0.3.1@sha256:53a02326bfb930ca5ef6bfa7a33acca833d57752f34f3cb79255fe2e25e7d217
+              value: quay.io/konflux-ci/tekton-catalog/task-clamav-scan:0.3.4@sha256:79d5b56151a4bab17ed6f49fad19e62306ec74533120c8739318657406b958de
             - name: kind
               value: task
           resolver: bundles
@@ -501,7 +487,7 @@ spec:
             - name: name
               value: sast-shell-check
             - name: bundle
-              value: quay.io/konflux-ci/tekton-catalog/task-sast-shell-check:0.1@sha256:f3e8337beb9a077353d0bfece67fbe08dc650f23926844492d1b63169b0030e1
+              value: quay.io/konflux-ci/tekton-catalog/task-sast-shell-check:0.1.1@sha256:07bd3581ee1afb07ef39a7a106bb1080fe06921c88e6fb90a9e0fa39dcb61da9
             - name: kind
               value: task
           resolver: bundles
@@ -528,7 +514,7 @@ spec:
             - name: name
               value: sast-unicode-check
             - name: bundle
-              value: quay.io/konflux-ci/tekton-catalog/task-sast-unicode-check:0.4@sha256:ca3912444e6f6e9d9242a615f4fb1e07ed8673c3efba408a81cdce8598026767
+              value: quay.io/konflux-ci/tekton-catalog/task-sast-unicode-check:0.4.1@sha256:c7d2e6b15f8178d3d3d4d09856035ce2e5edff430a470322593bac324c3c5d35
             - name: kind
               value: task
           resolver: bundles
@@ -553,7 +539,7 @@ spec:
             - name: name
               value: apply-tags
             - name: bundle
-              value: quay.io/konflux-ci/tekton-catalog/task-apply-tags:0.3@sha256:f89a59d4d043fd3c545a9cb5e89b53396f1e04017c6f68da1e50626715c2d423
+              value: quay.io/konflux-ci/tekton-catalog/task-apply-tags:0.3.2@sha256:a77e61465d4296611186dab48cabfaa5b3f8d8383831f80684ed98ce3ac02e9f
             - name: kind
               value: task
           resolver: bundles
@@ -574,7 +560,7 @@ spec:
             - name: name
               value: push-dockerfile
             - name: bundle
-              value: quay.io/konflux-ci/tekton-catalog/task-push-dockerfile:0.3.1@sha256:1444b6a4fb6b0a0445bc79bfefc793352545b98861e288349904e7a44c623c8d
+              value: quay.io/konflux-ci/tekton-catalog/task-push-dockerfile:0.3.1@sha256:7e8ac103cdeec72588b06378745e0893b55eb1c57bfba4eec784aa0ac44e6e94
             - name: kind
               value: task
           resolver: bundles
@@ -594,7 +580,7 @@ spec:
             - name: name
               value: rpms-signature-scan
             - name: bundle
-              value: quay.io/konflux-ci/tekton-catalog/task-rpms-signature-scan:0.2.1@sha256:cc5133504ff03909ae970db81a986cb25a5532b2faf62a8ede5c60f28b716f54
+              value: quay.io/konflux-ci/tekton-catalog/task-rpms-signature-scan:0.2.2@sha256:a09426471bb6300723ccca8f212cd71621db60ce1acf22bc0eef4e3ba17034de
             - name: kind
               value: task
           resolver: bundles
@@ -615,7 +601,7 @@ spec:
     - name: workspace
       volumeClaimTemplate:
         metadata:
-          creationTimestamp: null
+          creationTimestamp:
         spec:
           accessModes:
             - ReadWriteOnce

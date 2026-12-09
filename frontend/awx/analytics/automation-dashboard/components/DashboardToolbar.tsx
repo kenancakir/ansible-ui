@@ -1,7 +1,10 @@
 import {
   IFilterState,
+  IToolbarDateRangeFilter,
+  IToolbarFilter,
+  PageActionSelection,
+  PageActionType,
   PageActions,
-  PageToolbarFilters,
   PageToolbarProps,
   useBreakpoint,
 } from '@ansible/ansible-ui-framework';
@@ -13,12 +16,15 @@ import {
   ToolbarItem,
   yyyyMMddFormat,
 } from '@patternfly/react-core';
-import React, { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAutomationDashboardToolbarActions } from '../common/useAutomationDashboardToolbarActions';
 import { AutomationDashboardDateRangeFilterPresets } from '../constants';
 import { IDashboardFilterSet, IJobTemplate } from '../types';
 import { useFilterSetView } from '../views/useFilterSetView';
+import { isFilterStateShape } from '../utils/persistedFilterState';
+import { DashboardReportActionsDropdown } from './DashboardReportActionsDropdown';
+import { DashboardToolbarFilters } from './DashboardToolbarFilters';
 
 const DEFAULT_FILTER_STATE: IFilterState = {
   period: [AutomationDashboardDateRangeFilterPresets.last_7_days],
@@ -35,15 +41,8 @@ function getDefaultCustomFrom(): string {
 function parseFilterState(raw: string): IFilterState {
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (
-      parsed !== null &&
-      typeof parsed === 'object' &&
-      !Array.isArray(parsed) &&
-      Object.values(parsed as Record<string, unknown>).every(
-        (v) => Array.isArray(v) && v.every((entry) => typeof entry === 'string')
-      )
-    ) {
-      return parsed as IFilterState;
+    if (isFilterStateShape(parsed)) {
+      return parsed;
     }
   } catch {
     return DEFAULT_FILTER_STATE;
@@ -55,6 +54,13 @@ export function DashboardToolbar(
   props: Readonly<
     PageToolbarProps<IJobTemplate> & {
       registerClearCallback?: (callback: () => void) => void;
+      /** The period filter, rendered by the dashboard-local period control. */
+      periodFilter?: IToolbarDateRangeFilter;
+      /**
+       * All filters including the period, for the required-filter validation of the report
+       * actions. Defaults to `toolbarFilters`.
+       */
+      validationFilters?: IToolbarFilter[];
     }
   >
 ) {
@@ -71,8 +77,15 @@ export function DashboardToolbar(
     upsertFilterSet,
   } = useFilterSetView();
 
-  const { setFilterState, filterState, registerClearCallback, clearAllFilters, toolbarFilters } =
-    props;
+  const {
+    setFilterState,
+    filterState,
+    registerClearCallback,
+    clearAllFilters,
+    toolbarFilters,
+    periodFilter,
+    validationFilters = toolbarFilters,
+  } = props;
 
   // Register callback to reset dropdown when clearAllFilters is called
   useEffect(() => {
@@ -127,9 +140,21 @@ export function DashboardToolbar(
     [removeFilterSet, setFilterState]
   );
 
+  // True while the custom start date input is empty or incomplete. filterState still holds the
+  // previous range then, so the report actions are disabled like for an invalid range. Reset
+  // whenever the period is replaced — the period filter discards the typed start date then too.
+  const period = periodFilter ? filterState?.[periodFilter.key] : undefined;
+  const [isStartDateIncomplete, setIsStartDateIncomplete] = useState(false);
+  const [trackedPeriod, setTrackedPeriod] = useState(period);
+  if (period !== trackedPeriod) {
+    setTrackedPeriod(period);
+    setIsStartDateIncomplete(false);
+  }
+
   const toolbarActions = useAutomationDashboardToolbarActions({
     filterState,
-    toolbarFilters,
+    toolbarFilters: validationFilters,
+    isStartDateIncomplete,
     selectedFilterSet,
     onDelete: onFilterSetDelete,
     onSave,
@@ -155,6 +180,16 @@ export function DashboardToolbar(
     [filterSets]
   );
   const isMdOrLarger = useBreakpoint('md');
+  // Matches the breakpoint below which PageActions collapses all actions into a kebab menu.
+  const isLgOrLarger = useBreakpoint('lg');
+  // The report actions menu shows item descriptions, which the framework dropdown cannot render.
+  // Below lg, keep the framework kebab so both toolbar states collapse the same way.
+  const [reportActionsDropdown] = toolbarActions;
+  const showReportActionsDropdown =
+    isLgOrLarger &&
+    toolbarActions.length === 1 &&
+    reportActionsDropdown.type === PageActionType.Dropdown &&
+    reportActionsDropdown.selection === PageActionSelection.None;
 
   return (
     <Toolbar
@@ -193,18 +228,26 @@ export function DashboardToolbar(
           />
         </div>
         {filterState && setFilterState && (
-          <PageToolbarFilters
-            toolbarFilters={props.toolbarFilters}
+          <DashboardToolbarFilters
+            toolbarFilters={toolbarFilters}
+            periodFilter={periodFilter}
             filterState={filterState}
             setFilterState={setFilterState}
+            onStartDateIncompleteChange={setIsStartDateIncomplete}
           />
         )}
         <ToolbarGroup variant="action-group">
-          <PageActions
-            dropDownAriaLabel="toolbar actions"
-            actions={toolbarActions}
-            wrapper={ToolbarItem}
-          />
+          {showReportActionsDropdown ? (
+            <ToolbarItem>
+              <DashboardReportActionsDropdown action={reportActionsDropdown} />
+            </ToolbarItem>
+          ) : (
+            <PageActions
+              dropDownAriaLabel="toolbar actions"
+              actions={toolbarActions}
+              wrapper={ToolbarItem}
+            />
+          )}
         </ToolbarGroup>
       </ToolbarContent>
     </Toolbar>

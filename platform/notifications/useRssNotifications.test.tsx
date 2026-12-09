@@ -11,12 +11,14 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 vi.mock('@ansible/common-ui/crud/useGet');
 vi.mock('swr');
 vi.mock('@ansible/ansible-ui-framework/PageNotifications/usePageNotifications');
-vi.mock('xml2js');
+vi.mock('../main/PlatformActiveUserProvider');
+vi.mock('./parseAtomFeedXml');
 
 import { usePageNotifications } from '@ansible/ansible-ui-framework/PageNotifications/usePageNotifications';
 import { useGet } from '@ansible/common-ui/crud/useGet';
 import useSWR from 'swr';
-import { parseStringPromise } from 'xml2js';
+import { usePlatformActiveUser } from '../main/PlatformActiveUserProvider';
+import { parseAtomFeedXml } from './parseAtomFeedXml';
 import { useRssNotifications } from './useRssNotifications';
 
 describe('useRssNotifications', () => {
@@ -60,6 +62,67 @@ describe('useRssNotifications', () => {
     vi.mocked(usePageNotifications).mockReturnValue({
       setNotificationGroups: mockSetNotificationGroups,
     });
+    vi.mocked(usePlatformActiveUser).mockReturnValue({
+      activePlatformUser: { is_superuser: true } as ReturnType<
+        typeof usePlatformActiveUser
+      >['activePlatformUser'],
+      refreshActivePlatformUser: vi.fn(),
+    });
+  });
+
+  test('should not request gateway settings when the active user is not a superuser', () => {
+    vi.mocked(usePlatformActiveUser).mockReturnValue({
+      activePlatformUser: { is_superuser: false } as ReturnType<
+        typeof usePlatformActiveUser
+      >['activePlatformUser'],
+      refreshActivePlatformUser: vi.fn(),
+    });
+    setupGatewaySettings({ feedUrl: 'https://example.com/feed.xml' });
+    setupSWRMock();
+
+    renderHook(() => useRssNotifications());
+
+    expect(useGet).toHaveBeenCalledWith(undefined, undefined, expect.any(Object));
+  });
+
+  test('should remove product notifications when the feed is disabled', async () => {
+    setupGatewaySettings({
+      feedUrl: 'https://example.com/feed.xml',
+      feedEnabled: false,
+    });
+    setupSWRMock();
+
+    renderHook(() => useRssNotifications());
+
+    await vi.waitFor(() => {
+      expect(mockSetNotificationGroups).toHaveBeenCalled();
+    });
+
+    const updater = mockSetNotificationGroups.mock.calls.at(-1)?.[0] as (groups: object) => object;
+    const updated = updater({ 'Product Notifications': { title: 'Product Notifications' } });
+
+    expect(updated).not.toHaveProperty('Product Notifications');
+  });
+
+  test('should remove product notifications when gateway settings fail to load', async () => {
+    vi.mocked(useGet).mockReturnValue({
+      data: undefined,
+      error: new Error('Forbidden'),
+      refresh: () => undefined,
+      isLoading: false,
+    });
+    setupSWRMock();
+
+    renderHook(() => useRssNotifications());
+
+    await vi.waitFor(() => {
+      expect(mockSetNotificationGroups).toHaveBeenCalled();
+    });
+
+    const updater = mockSetNotificationGroups.mock.calls.at(-1)?.[0] as (groups: object) => object;
+    expect(
+      updater({ 'Product Notifications': { title: 'Product Notifications' } })
+    ).not.toHaveProperty('Product Notifications');
   });
 
   test('should not fetch RSS when disabled', () => {
@@ -120,7 +183,7 @@ describe('useRssNotifications', () => {
       },
     };
 
-    vi.mocked(parseStringPromise).mockResolvedValue(parsedFeed);
+    vi.mocked(parseAtomFeedXml).mockReturnValue(parsedFeed);
 
     renderHook(() => useRssNotifications());
 
@@ -128,10 +191,7 @@ describe('useRssNotifications', () => {
       expect(mockSetNotificationGroups).toHaveBeenCalled();
     });
 
-    expect(parseStringPromise).toHaveBeenCalledWith(feedContent, {
-      trim: true,
-      explicitArray: false,
-    });
+    expect(parseAtomFeedXml).toHaveBeenCalledWith(feedContent);
   });
 
   test('should filter notifications by deployment type', async () => {
@@ -167,7 +227,7 @@ describe('useRssNotifications', () => {
       },
     };
 
-    vi.mocked(parseStringPromise).mockResolvedValue(parsedFeed);
+    vi.mocked(parseAtomFeedXml).mockReturnValue(parsedFeed);
 
     renderHook(() => useRssNotifications());
 
@@ -209,11 +269,11 @@ describe('useRssNotifications', () => {
       },
     };
 
-    vi.mocked(parseStringPromise).mockResolvedValue(parsedFeed);
+    vi.mocked(parseAtomFeedXml).mockReturnValue(parsedFeed);
 
     renderHook(() => useRssNotifications());
 
-    expect(parseStringPromise).toHaveBeenCalled();
+    expect(parseAtomFeedXml).toHaveBeenCalled();
 
     // Should not set notifications for unpublished items
     expect(mockSetNotificationGroups).not.toHaveBeenCalled();
@@ -226,11 +286,13 @@ describe('useRssNotifications', () => {
     setupGatewaySettings({ feedUrl });
     setupSWRMock(feedContent);
 
-    vi.mocked(parseStringPromise).mockRejectedValue(new Error('Invalid XML'));
+    vi.mocked(parseAtomFeedXml).mockImplementation(() => {
+      throw new Error('Invalid XML');
+    });
 
     renderHook(() => useRssNotifications());
 
-    expect(parseStringPromise).toHaveBeenCalled();
+    expect(parseAtomFeedXml).toHaveBeenCalled();
 
     // Should not crash and not set notifications
     expect(mockSetNotificationGroups).not.toHaveBeenCalled();
@@ -265,7 +327,7 @@ describe('useRssNotifications', () => {
       },
     };
 
-    vi.mocked(parseStringPromise).mockResolvedValue(parsedFeed);
+    vi.mocked(parseAtomFeedXml).mockReturnValue(parsedFeed);
 
     renderHook(() => useRssNotifications());
 
@@ -307,7 +369,7 @@ describe('useRssNotifications', () => {
       },
     };
 
-    vi.mocked(parseStringPromise).mockResolvedValue(parsedFeed);
+    vi.mocked(parseAtomFeedXml).mockReturnValue(parsedFeed);
 
     renderHook(() => useRssNotifications());
 

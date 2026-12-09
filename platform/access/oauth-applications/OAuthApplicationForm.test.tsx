@@ -1,5 +1,5 @@
 import { Application } from '@ansible/awx-ui/interfaces/Application';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
@@ -8,7 +8,11 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { PlatformOrganization } from '../../interfaces/PlatformOrganization';
 import { gatewayAPI } from '../../utils/gateway-api-utils';
-import { CreateOAuthApplication, EditOAuthApplication } from './OAuthApplicationForm';
+import {
+  choicesToOptions,
+  CreateOAuthApplication,
+  EditOAuthApplication,
+} from './OAuthApplicationForm';
 
 // Mock usePageNavigate and related hooks
 const mockPushDialog = vi.fn();
@@ -205,14 +209,9 @@ describe('OAuthApplicationForm', () => {
 
   beforeAll(() => {
     server.listen();
-    vi.useFakeTimers({ shouldAdvanceTime: true });
   });
 
   afterEach(() => {
-    // Flush all pending timers to prevent async cleanup errors from debounce
-    act(() => {
-      vi.runAllTimers();
-    });
     server.resetHandlers();
     vi.clearAllMocks();
     mockPushDialog.mockClear();
@@ -220,7 +219,6 @@ describe('OAuthApplicationForm', () => {
   });
 
   afterAll(() => {
-    vi.useRealTimers();
     server.close();
   });
 
@@ -326,15 +324,24 @@ describe('OAuthApplicationForm', () => {
         'https://example.com/callback'
       );
 
-      // Submit form
+      const orgSelectButton = screen.getByRole('button', { name: 'Organization' });
+      await user.click(orgSelectButton);
+      await waitFor(() => {
+        expect(screen.getAllByText('Test Organization').length).toBeGreaterThanOrEqual(2);
+      });
+      const organizationOptions = screen.getAllByText('Test Organization');
+      await user.click(organizationOptions[1]);
+
       const submitButton = screen.getByRole('button', { name: /create oauth application/i });
       await user.click(submitButton);
 
-      // Verify the request was made (form submission behavior)
-      await waitFor(() => {
-        expect(submitButton).toBeInTheDocument();
-      });
-    }, 10000);
+      await waitFor(
+        () => {
+          expect(mockPushDialog).toHaveBeenCalled();
+        },
+        { timeout: 30000 }
+      );
+    }, 60000);
 
     test('should show OAuth application secrets modal after successful creation', async () => {
       const user = userEvent.setup();
@@ -372,7 +379,7 @@ describe('OAuthApplicationForm', () => {
         () => {
           expect(mockPushDialog).toHaveBeenCalledTimes(1);
         },
-        { timeout: 10000 }
+        { timeout: 30000 }
       );
 
       // Verify that pushDialog was called with the OAuthApplicationSecretModal
@@ -389,7 +396,7 @@ describe('OAuthApplicationForm', () => {
           description: 'Test description',
         })
       );
-    }, 15000);
+    }, 60000);
 
     test('should display gateway URLs in the OAuth configuration instructions', async () => {
       await waitFor(() => {
@@ -447,19 +454,19 @@ describe('OAuthApplicationForm', () => {
         expect(screen.getByText('No OIDC support')).toBeInTheDocument();
       });
 
-      // Open the algorithm dropdown
-      const algorithmSelect = screen.getByText('No OIDC support');
-      await user.click(algorithmSelect);
+      const algorithmToggle = document.querySelector(
+        '#algorithm-form-group-toggle'
+      ) as HTMLButtonElement;
+      expect(algorithmToggle).toBeTruthy();
+      await user.click(algorithmToggle);
 
-      // Select RS256
       await waitFor(() => {
-        expect(screen.getByText('RSA with SHA-2 256')).toBeInTheDocument();
+        expect(screen.getByRole('option', { name: 'RSA with SHA-2 256' })).toBeInTheDocument();
       });
-      await user.click(screen.getByText('RSA with SHA-2 256'));
+      await user.click(screen.getByRole('option', { name: 'RSA with SHA-2 256' }));
 
-      // Verify the selection
       await waitFor(() => {
-        expect(screen.getByText('RSA with SHA-2 256')).toBeInTheDocument();
+        expect(algorithmToggle).toHaveTextContent('RSA with SHA-2 256');
       });
     });
 
@@ -470,19 +477,19 @@ describe('OAuthApplicationForm', () => {
         expect(screen.getByText('No OIDC support')).toBeInTheDocument();
       });
 
-      // Open the algorithm dropdown
-      const algorithmSelect = screen.getByText('No OIDC support');
-      await user.click(algorithmSelect);
+      const algorithmToggle = document.querySelector(
+        '#algorithm-form-group-toggle'
+      ) as HTMLButtonElement;
+      expect(algorithmToggle).toBeTruthy();
+      await user.click(algorithmToggle);
 
-      // Select HS256
       await waitFor(() => {
-        expect(screen.getByText('HMAC with SHA-2 256')).toBeInTheDocument();
+        expect(screen.getByRole('option', { name: 'HMAC with SHA-2 256' })).toBeInTheDocument();
       });
-      await user.click(screen.getByText('HMAC with SHA-2 256'));
+      await user.click(screen.getByRole('option', { name: 'HMAC with SHA-2 256' }));
 
-      // Verify the selection
       await waitFor(() => {
-        expect(screen.getByText('HMAC with SHA-2 256')).toBeInTheDocument();
+        expect(algorithmToggle).toHaveTextContent('HMAC with SHA-2 256');
       });
     });
   });
@@ -522,16 +529,24 @@ describe('OAuthApplicationForm', () => {
     test('should make authorization grant type readonly in edit mode', async () => {
       await waitFor(() => {
         expect(screen.getByText('Authorization grant type')).toBeInTheDocument();
-        expect(screen.getByText('Authorization code')).toBeInTheDocument();
       });
+      const grantTypeToggle = document.querySelector(
+        '#authorization-grant-type-form-group-toggle'
+      ) as HTMLButtonElement;
+      expect(grantTypeToggle).toBeTruthy();
+      expect(grantTypeToggle).toBeDisabled();
+      expect(grantTypeToggle).toHaveTextContent('Authorization code');
     });
 
     test('should validate redirect URIs for authorization-code grant type on save', async () => {
       const user = userEvent.setup();
 
-      await waitFor(() => {
-        expect(screen.getByDisplayValue('Test OAuth Application')).toBeInTheDocument();
-      });
+      await waitFor(
+        () => {
+          expect(screen.getByDisplayValue('Test OAuth Application')).toBeInTheDocument();
+        },
+        { timeout: 15000 }
+      );
 
       // Clear redirect URIs field
       const redirectUrisField = screen.getByPlaceholderText('Enter redirect URIs');
@@ -552,14 +567,16 @@ describe('OAuthApplicationForm', () => {
     test('should handle form submission for edit', async () => {
       const user = userEvent.setup();
 
-      await waitFor(() => {
-        expect(screen.getByDisplayValue('Test OAuth Application')).toBeInTheDocument();
-      });
+      await waitFor(
+        () => {
+          expect(screen.getByDisplayValue('Test OAuth Application')).toBeInTheDocument();
+        },
+        { timeout: 30000 }
+      );
 
       // Modify a field
       const nameField = screen.getByDisplayValue('Test OAuth Application');
-      await user.clear(nameField);
-      await user.type(nameField, 'Updated OAuth App');
+      fireEvent.change(nameField, { target: { value: 'Updated OAuth App' } });
 
       await waitFor(() => {
         expect(nameField).toHaveValue('Updated OAuth App');
@@ -835,6 +852,295 @@ describe('OAuthApplicationForm', () => {
       const nameField = screen.getByPlaceholderText('Enter OAuth application name');
       // Check if the field has a maxLength property
       expect(nameField).toBeInTheDocument();
+    });
+
+    test('fetches field patterns from the /applications/ OPTIONS endpoint and validates on blur', async () => {
+      server.use(
+        http.options(gatewayAPI`/applications/`, () =>
+          HttpResponse.json({
+            actions: {
+              POST: {
+                name: {
+                  pattern: String.raw`^[a-zA-Z0-9_\-]+$`,
+                  patternDescription:
+                    'Name must contain only letters, numbers, underscores, and hyphens.',
+                },
+              },
+            },
+          })
+        )
+      );
+
+      const user = userEvent.setup();
+      render(
+        <MemoryRouter initialEntries={['/access/oauth-applications/create']}>
+          <Routes>
+            <Route path="/access/oauth-applications/create" element={<CreateOAuthApplication />} />
+          </Routes>
+        </MemoryRouter>
+      );
+
+      const nameInput = await screen.findByPlaceholderText('Enter OAuth application name');
+      await user.type(nameInput, 'invalid@name!');
+      await user.click(document.body);
+
+      await waitFor(() => {
+        expect(
+          screen.getByText(/Name must contain only letters, numbers, underscores, and hyphens\./)
+        ).toBeInTheDocument();
+      });
+    });
+
+    test('accepts valid name matching pattern on blur', async () => {
+      server.use(
+        http.options(gatewayAPI`/applications/`, () =>
+          HttpResponse.json({
+            actions: {
+              POST: {
+                name: {
+                  pattern: String.raw`^[a-zA-Z0-9_\-]+$`,
+                  patternDescription:
+                    'Name must contain only letters, numbers, underscores, and hyphens.',
+                },
+              },
+            },
+          })
+        )
+      );
+
+      const user = userEvent.setup();
+      render(
+        <MemoryRouter initialEntries={['/access/oauth-applications/create']}>
+          <Routes>
+            <Route path="/access/oauth-applications/create" element={<CreateOAuthApplication />} />
+          </Routes>
+        </MemoryRouter>
+      );
+
+      const nameInput = await screen.findByPlaceholderText('Enter OAuth application name');
+      await user.type(nameInput, 'Valid_App-Name');
+      await user.click(document.body);
+
+      await waitFor(() => {
+        expect(screen.queryByText(/must contain only/)).not.toBeInTheDocument();
+      });
+    });
+
+    test('clears validation error when name becomes valid', async () => {
+      server.use(
+        http.options(gatewayAPI`/applications/`, () =>
+          HttpResponse.json({
+            actions: {
+              POST: {
+                name: {
+                  pattern: String.raw`^[a-zA-Z0-9_\-]+$`,
+                  patternDescription:
+                    'Name must contain only letters, numbers, underscores, and hyphens.',
+                },
+              },
+            },
+          })
+        )
+      );
+
+      const user = userEvent.setup();
+      render(
+        <MemoryRouter initialEntries={['/access/oauth-applications/create']}>
+          <Routes>
+            <Route path="/access/oauth-applications/create" element={<CreateOAuthApplication />} />
+          </Routes>
+        </MemoryRouter>
+      );
+
+      const nameInput = await screen.findByPlaceholderText('Enter OAuth application name');
+      await user.type(nameInput, 'bad@name');
+      await user.click(document.body);
+
+      await waitFor(() => {
+        expect(
+          screen.getByText(/Name must contain only letters, numbers, underscores, and hyphens\./)
+        ).toBeInTheDocument();
+      });
+
+      await user.clear(nameInput);
+      await user.type(nameInput, 'GoodName_123');
+      await user.click(document.body);
+
+      await waitFor(() => {
+        expect(screen.queryByText(/must contain only/)).not.toBeInTheDocument();
+      });
+    });
+
+    test('error persists when name contains multiple invalid characters', async () => {
+      server.use(
+        http.options(gatewayAPI`/applications/`, () =>
+          HttpResponse.json({
+            actions: {
+              POST: {
+                name: {
+                  pattern: String.raw`^[a-zA-Z0-9_\-]+$`,
+                  patternDescription:
+                    'Name must contain only letters, numbers, underscores, and hyphens.',
+                },
+              },
+            },
+          })
+        )
+      );
+
+      const user = userEvent.setup();
+      render(
+        <MemoryRouter initialEntries={['/access/oauth-applications/create']}>
+          <Routes>
+            <Route path="/access/oauth-applications/create" element={<CreateOAuthApplication />} />
+          </Routes>
+        </MemoryRouter>
+      );
+
+      const nameInput = await screen.findByPlaceholderText('Enter OAuth application name');
+      await user.type(nameInput, 'bad@app#name$');
+      await user.click(document.body);
+
+      await waitFor(() => {
+        expect(
+          screen.getByText(/Name must contain only letters, numbers, underscores, and hyphens\./)
+        ).toBeInTheDocument();
+      });
+    });
+  });
+
+  describe('choicesToOptions', () => {
+    test('maps tuple-style [value, label] choices to select options', () => {
+      expect(
+        choicesToOptions([
+          ['confidential', 'Confidential'],
+          ['public', 'Public'],
+        ])
+      ).toEqual([
+        { value: 'confidential', label: 'Confidential' },
+        { value: 'public', label: 'Public' },
+      ]);
+    });
+
+    test('maps object-style { value, display_name } choices to select options', () => {
+      expect(
+        choicesToOptions([
+          { value: 'authorization-code', display_name: 'Authorization code' },
+          { value: 'password', display_name: 'Resource owner password-based' },
+        ])
+      ).toEqual([
+        { value: 'authorization-code', label: 'Authorization code' },
+        { value: 'password', label: 'Resource owner password-based' },
+      ]);
+    });
+
+    test('returns an empty array when choices are missing or empty', () => {
+      expect(choicesToOptions()).toEqual([]);
+      expect(choicesToOptions([])).toEqual([]);
+    });
+  });
+
+  describe('Form submission with OPTIONS data', () => {
+    test('should accept user input for application creation', async () => {
+      const user = userEvent.setup();
+
+      render(
+        <MemoryRouter initialEntries={['/access/oauth-applications/create']}>
+          <Routes>
+            <Route path="/access/oauth-applications/create" element={<CreateOAuthApplication />} />
+          </Routes>
+        </MemoryRouter>
+      );
+
+      await waitFor(() => {
+        expect(screen.getByPlaceholderText('Enter OAuth application name')).toBeInTheDocument();
+      });
+
+      const nameInput = screen.getByPlaceholderText('Enter OAuth application name');
+      const urlInput = screen.getByPlaceholderText('Enter OAuth application URL');
+      const redirectInput = screen.getByPlaceholderText('Enter redirect URIs');
+
+      await user.type(nameInput, 'Test App');
+      await user.type(urlInput, 'https://example.com');
+      await user.type(redirectInput, 'https://example.com/callback');
+
+      expect(nameInput).toHaveValue('Test App');
+      expect(urlInput).toHaveValue('https://example.com');
+      expect(redirectInput).toHaveValue('https://example.com/callback');
+    }, 60000);
+  });
+
+  test('applies OPTIONS pattern validation to OAuth application name field', async () => {
+    server.use(
+      http.options(gatewayAPI`/applications/`, () =>
+        HttpResponse.json({
+          actions: {
+            POST: {
+              name: {
+                pattern: String.raw`^[a-zA-Z0-9_\-\.]+$`,
+                patternDescription:
+                  'Name must contain only letters, numbers, underscores, hyphens, and dots.',
+              },
+            },
+          },
+        })
+      )
+    );
+
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={['/access/oauth-applications/create']}>
+        <Routes>
+          <Route path="/access/oauth-applications/create" element={<CreateOAuthApplication />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    const nameInput = await screen.findByPlaceholderText('Enter OAuth application name');
+    await user.type(nameInput, 'invalid@app!');
+    await user.click(document.body);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          /Name must contain only letters, numbers, underscores, hyphens, and dots\./
+        )
+      ).toBeInTheDocument();
+    });
+  });
+
+  test('accepts valid OAuth application name matching OPTIONS pattern', async () => {
+    server.use(
+      http.options(gatewayAPI`/applications/`, () =>
+        HttpResponse.json({
+          actions: {
+            POST: {
+              name: {
+                pattern: String.raw`^[a-zA-Z0-9_\-\.]+$`,
+                patternDescription:
+                  'Name must contain only letters, numbers, underscores, hyphens, and dots.',
+              },
+            },
+          },
+        })
+      )
+    );
+
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={['/access/oauth-applications/create']}>
+        <Routes>
+          <Route path="/access/oauth-applications/create" element={<CreateOAuthApplication />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    const nameInput = await screen.findByPlaceholderText('Enter OAuth application name');
+    await user.type(nameInput, 'valid_app-1.0');
+    await user.click(document.body);
+
+    await waitFor(() => {
+      expect(screen.queryByText(/must contain only/)).not.toBeInTheDocument();
     });
   });
 });

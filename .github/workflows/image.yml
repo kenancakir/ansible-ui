@@ -44,8 +44,8 @@ on:
         required: false
       PACKAGING_GITHUB_REPOSITORY:
         required: true
-      PACKAGING_REPO_TOKEN:
-        required: false
+      ANSIBLE_CICD_BOT_ORG_RW_TOKEN_PRIVATE_KEY:
+        required: true
 
 jobs:
   image:
@@ -55,17 +55,61 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Identify packaging repository
+        id: packaging
+        env:
+          PACKAGING_REPO: ${{ secrets.PACKAGING_GITHUB_REPOSITORY }}
+        run: |
+          if [[ ! "$PACKAGING_REPO" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]]; then
+            echo "::error::PACKAGING_GITHUB_REPOSITORY must be owner/repo"
+            exit 1
+          fi
+          owner="${PACKAGING_REPO%/*}"
+          repo="${PACKAGING_REPO#*/}"
+          printf '::add-mask::%s\n' "$owner" "$repo"
+          printf 'owner=%s\nrepo=%s\n' "$owner" "$repo" >> "$GITHUB_OUTPUT"
+
+      - name: Verify packaging token scope
+        env:
+          PACKAGING_OWNER: ${{ steps.packaging.outputs.owner }}
+          PACKAGING_NAME: ${{ steps.packaging.outputs.repo }}
+        run: |
+          if [ -z "$PACKAGING_OWNER" ] || [ -z "$PACKAGING_NAME" ]; then
+            echo "::error::Cannot scope packaging token without an owner and repository."
+            exit 1
+          fi
+
+      - name: Create packaging checkout token
+        id: packaging_app
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ vars.ANSIBLE_CICD_BOT_ORG_RW_TOKEN_APP_ID }}
+          private-key: ${{ secrets.ANSIBLE_CICD_BOT_ORG_RW_TOKEN_PRIVATE_KEY }}
+          owner: ${{ steps.packaging.outputs.owner }}
+          repositories: ${{ steps.packaging.outputs.repo }}
+          permission-contents: read
+
+      - name: Verify packaging app token
+        env:
+          PACKAGING_APP_TOKEN: ${{ steps.packaging_app.outputs.token }}
+        run: |
+          if [ -z "$PACKAGING_APP_TOKEN" ]; then
+            echo "::error::The packaging app did not issue a checkout token."
+            exit 1
+          fi
+
       - uses: actions/checkout@v4
         with:
           repository: ${{ secrets.PACKAGING_GITHUB_REPOSITORY }}
           ref: ${{ inputs.packaging-ref }}
           path: _packaging
-          token: ${{ secrets.PACKAGING_REPO_TOKEN || github.token }}
+          token: ${{ steps.packaging_app.outputs.token }}
+          persist-credentials: false
 
       - name: Setup node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
 
       - name: PreCache
         run: npm version 0.0.0 --no-git-tag-version
@@ -76,7 +120,6 @@ jobs:
         with:
           path: |
             ./node_modules
-            /home/runner/.cache/Cypress
           key: modules-${{ hashFiles('package-lock.json') }}
 
       - name: Install dependencies

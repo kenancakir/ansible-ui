@@ -26,10 +26,12 @@ vi.mock('../PageSettings/PageSettingsProvider', () => ({
   }),
 }));
 
+const mockWriteToClipboard = vi.hoisted(() => vi.fn());
+
 vi.mock('../hooks/useClipboard', () => ({
   useClipboard: () => ({
     copySuccess: false,
-    writeToClipboard: vi.fn(),
+    writeToClipboard: mockWriteToClipboard,
   }),
 }));
 
@@ -65,6 +67,13 @@ vi.mock('../PageForm/Inputs/PageFormDataEditor', () => ({
 const TestWrapper = ({ children }: { children: React.ReactNode }) => (
   <BrowserRouter>{children}</BrowserRouter>
 );
+
+async function loadFormatDetailCodeEditorValue() {
+  vi.resetModules();
+  vi.unmock('../PageForm/Inputs/PageFormDataEditor');
+  const module = await import('./PageDetailCodeEditor');
+  return module.formatDetailCodeEditorValue;
+}
 
 describe('PageDetailCodeEditor', () => {
   beforeEach(() => {
@@ -102,6 +111,17 @@ describe('PageDetailCodeEditor', () => {
     );
 
     expect(screen.getByTestId('code-block-value')).toBeInTheDocument();
+  });
+
+  test('should copy the editor value when the button is clicked', async () => {
+    const user = userEvent.setup();
+    render(
+      <TestWrapper>
+        <PageDetailCodeEditor value="value: copy" />
+      </TestWrapper>
+    );
+    await user.click(screen.getByRole('button', { name: 'Copy to clipboard' }));
+    expect(mockWriteToClipboard).toHaveBeenCalledWith('value: copy');
   });
 
   test('should show copy to clipboard button by default', () => {
@@ -227,5 +247,22 @@ describe('PageDetailCodeEditor', () => {
     );
 
     expect(screen.getByTestId('code-block-value')).toBeInTheDocument();
+  });
+});
+
+describe('formatDetailCodeEditorValue', () => {
+  test('preserves plain text that is not valid structured YAML (job stdout)', async () => {
+    const formatDetailCodeEditorValue = await loadFormatDetailCodeEditorValue();
+    const stdout = 'Installed: pkg1\nInstalled: pkg2';
+    expect(formatDetailCodeEditorValue(stdout, 'yaml', false)).toBe(stdout);
+    expect(formatDetailCodeEditorValue(stdout, 'json', false)).toBe(stdout);
+  });
+
+  test('formats valid JSON when toggling display language', async () => {
+    const formatDetailCodeEditorValue = await loadFormatDetailCodeEditorValue();
+    const json = '{"key": "value"}';
+    const result = formatDetailCodeEditorValue(json, 'json', false);
+    expect(result).toContain('"key"');
+    expect(result).toContain('value');
   });
 });

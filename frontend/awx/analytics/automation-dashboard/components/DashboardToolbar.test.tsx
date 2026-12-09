@@ -1,11 +1,22 @@
-/* eslint-disable i18next/no-literal-string */
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ReactNode } from 'react';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { PageAlertToasterProvider, PageDialogProvider } from '@ansible/ansible-ui-framework';
-import type { IFilterState, PageToolbarProps } from '@ansible/ansible-ui-framework';
+import {
+  PageActionSelection,
+  PageActionType,
+  PageAlertToasterProvider,
+  PageDialogProvider,
+  ToolbarFilterType,
+} from '@ansible/ansible-ui-framework';
+import type {
+  IFilterState,
+  IPageActionDropdown,
+  IToolbarDateRangeFilter,
+  PageToolbarProps,
+} from '@ansible/ansible-ui-framework';
 import type { IDashboardFilterSet, IJobTemplate } from '../types';
+import { useAutomationDashboardToolbarActions } from '../common/useAutomationDashboardToolbarActions';
 import { DashboardToolbar } from './DashboardToolbar';
 
 // ─── Mocks ────────────────────────────────────────────────────────────────────
@@ -126,6 +137,8 @@ describe('DashboardToolbar', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     capturedPageActionsProps.length = 0;
+    // mockReset restores the vi.fn implementation, so per-test return values never leak.
+    vi.mocked(useAutomationDashboardToolbarActions).mockReset();
     mockUseFilterSetView.mockReturnValue(makeFilterSetViewReturn());
   });
 
@@ -159,6 +172,46 @@ describe('DashboardToolbar', () => {
 
       const lastProps: Record<string, unknown> | undefined = capturedPageActionsProps.at(-1);
       expect(lastProps?.['actions']).toBe(mockToolbarActions);
+    });
+
+    const reportActions: IPageActionDropdown<IJobTemplate> = {
+      type: PageActionType.Dropdown,
+      selection: PageActionSelection.None,
+      label: 'Report actions',
+      actions: [],
+    };
+
+    test('should render the report actions dropdown instead of PageActions for a report', () => {
+      vi.mocked(useAutomationDashboardToolbarActions).mockReturnValue([reportActions]);
+
+      render(
+        <Wrapper>
+          <DashboardToolbar {...buildProps()} />
+        </Wrapper>
+      );
+
+      expect(screen.getByRole('button', { name: 'Report actions' })).toBeInTheDocument();
+      expect(screen.queryByTestId('page-actions')).not.toBeInTheDocument();
+    });
+
+    test('should keep the report actions in PageActions below the lg breakpoint', () => {
+      vi.mocked(useAutomationDashboardToolbarActions).mockReturnValue([reportActions]);
+      const originalWidth = window.innerWidth;
+      window.innerWidth = 800;
+
+      try {
+        render(
+          <Wrapper>
+            <DashboardToolbar {...buildProps()} />
+          </Wrapper>
+        );
+
+        expect(screen.getByTestId('page-actions')).toBeInTheDocument();
+        expect(capturedPageActionsProps.at(-1)?.['actions']).toEqual([reportActions]);
+        expect(screen.queryByRole('button', { name: 'Report actions' })).not.toBeInTheDocument();
+      } finally {
+        window.innerWidth = originalWidth;
+      }
     });
   });
 
@@ -268,6 +321,152 @@ describe('DashboardToolbar', () => {
           </Wrapper>
         );
       }).not.toThrow();
+    });
+  });
+
+  describe('period filter', () => {
+    const periodFilter: IToolbarDateRangeFilter = {
+      type: ToolbarFilterType.DateRange,
+      key: 'period',
+      label: 'Period',
+      query: 'period',
+      placeholder: 'Filter by period',
+      isRequired: true,
+      defaultValue: 'last_7_days',
+      options: [
+        { label: 'Last 7 days', value: 'last_7_days' },
+        { label: 'Custom', value: 'custom', isCustom: true },
+      ],
+    };
+
+    test('should render the period with the dashboard-local filter only once', () => {
+      render(
+        <Wrapper>
+          <DashboardToolbar {...buildProps()} periodFilter={periodFilter} />
+        </Wrapper>
+      );
+
+      expect(screen.getByTestId('automation-dashboard-period-filter')).toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: 'Last 7 days' })).toHaveLength(1);
+    });
+
+    test('should show the custom range of a saved report loaded after mount', () => {
+      const props = buildProps();
+      const { rerender } = render(
+        <Wrapper>
+          <DashboardToolbar {...props} periodFilter={periodFilter} />
+        </Wrapper>
+      );
+
+      rerender(
+        <Wrapper>
+          <DashboardToolbar
+            {...props}
+            periodFilter={periodFilter}
+            filterState={{ period: ['custom', '2024-02-01', '2024-02-15'] }}
+          />
+        </Wrapper>
+      );
+
+      expect(screen.getByLabelText('Start date')).toHaveValue('2024-02-01');
+      expect(screen.getByLabelText('End date')).toHaveValue('2024-02-15');
+    });
+
+    test('should not render the period filter without a periodFilter', () => {
+      render(
+        <Wrapper>
+          <DashboardToolbar {...buildProps()} />
+        </Wrapper>
+      );
+
+      expect(screen.queryByTestId('automation-dashboard-period-filter')).not.toBeInTheDocument();
+    });
+
+    test('should validate the actions against the given validationFilters', async () => {
+      const { useAutomationDashboardToolbarActions } = await import(
+        '../common/useAutomationDashboardToolbarActions'
+      );
+      const validationFilters = [periodFilter];
+      render(
+        <Wrapper>
+          <DashboardToolbar
+            {...buildProps()}
+            periodFilter={periodFilter}
+            validationFilters={validationFilters}
+          />
+        </Wrapper>
+      );
+
+      const lastCall = vi.mocked(useAutomationDashboardToolbarActions).mock.calls.at(-1)?.[0];
+      expect(lastCall?.toolbarFilters).toBe(validationFilters);
+    });
+
+    test('should validate the actions against toolbarFilters when no validationFilters are given', async () => {
+      const { useAutomationDashboardToolbarActions } = await import(
+        '../common/useAutomationDashboardToolbarActions'
+      );
+      const props = buildProps();
+      render(
+        <Wrapper>
+          <DashboardToolbar {...props} periodFilter={periodFilter} />
+        </Wrapper>
+      );
+
+      const lastCall = vi.mocked(useAutomationDashboardToolbarActions).mock.calls.at(-1)?.[0];
+      expect(lastCall?.toolbarFilters).toBe(props.toolbarFilters);
+    });
+
+    test('should mark the start date incomplete for the actions while it is cleared', async () => {
+      const { useAutomationDashboardToolbarActions } = await import(
+        '../common/useAutomationDashboardToolbarActions'
+      );
+      const user = userEvent.setup();
+      render(
+        <Wrapper>
+          <DashboardToolbar
+            {...buildProps({ filterState: { period: ['custom', '2024-01-01', '2024-01-31'] } })}
+            periodFilter={periodFilter}
+          />
+        </Wrapper>
+      );
+      const lastCall = () => vi.mocked(useAutomationDashboardToolbarActions).mock.calls.at(-1)?.[0];
+      expect(lastCall()?.isStartDateIncomplete).toBe(false);
+
+      await user.clear(screen.getByLabelText('Start date'));
+      expect(lastCall()?.isStartDateIncomplete).toBe(true);
+
+      await user.click(screen.getByLabelText('Start date'));
+      await user.paste('2024-01-05');
+      expect(lastCall()?.isStartDateIncomplete).toBe(false);
+    });
+
+    test('should reset the incomplete start date when the period is replaced', async () => {
+      const { useAutomationDashboardToolbarActions } = await import(
+        '../common/useAutomationDashboardToolbarActions'
+      );
+      const user = userEvent.setup();
+      const props = buildProps({ filterState: { period: ['custom', '2024-01-01', '2024-01-31'] } });
+      const { rerender } = render(
+        <Wrapper>
+          <DashboardToolbar {...props} periodFilter={periodFilter} />
+        </Wrapper>
+      );
+      await user.clear(screen.getByLabelText('Start date'));
+
+      // A saved report with the same range loaded: a new period array with the same dates.
+      rerender(
+        <Wrapper>
+          <DashboardToolbar
+            {...props}
+            periodFilter={periodFilter}
+            filterState={{ period: ['custom', '2024-01-01', '2024-01-31'] }}
+          />
+        </Wrapper>
+      );
+
+      const lastCall = vi.mocked(useAutomationDashboardToolbarActions).mock.calls.at(-1)?.[0];
+      expect(lastCall?.isStartDateIncomplete).toBe(false);
+      expect(screen.getByLabelText('Start date')).toHaveValue('2024-01-01');
     });
   });
 

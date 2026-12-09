@@ -1,31 +1,27 @@
-import {
-  ITableColumn,
-  PageDashboardCard,
-  PageTable,
-  usePageAlertToaster,
-} from '@ansible/ansible-ui-framework';
+import { ITableColumn, PageDashboardCard, PageTable } from '@ansible/ansible-ui-framework';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { TFunction } from 'i18next';
 import { IAutomationDashboardView, IJobTemplate } from '../types';
 import { DashboardTableInputField } from './DashboardTableInputField';
 import { DashboardTableToolbarRow } from './DashboardTableToolbarRow';
-import { usePutRequest } from '../../../../common/crud/usePutRequest';
 import { currencyFormatter } from '../../utilities/currencyFormatter';
-import { awxErrorAdapter } from '../../../common/adapters/awxErrorAdapter';
-import { metricsAPI } from '../../../common/api/metrics-utils';
 import { useAwxActiveUser } from '../../../common/useAwxActiveUser';
-import useResizeObserver from '@react-hook/resize-observer';
+import { AwxUser } from '../../../interfaces/User';
+import { useResizeObserver } from '@ansible/ansible-ui-framework/hooks/useResizeObserver';
 import { CardBody } from '@patternfly/react-core';
 import styled from 'styled-components';
 import { ExportIcon } from '@patternfly/react-icons';
-import { DashboardExportButton } from './DashboardExportButton';
+import { DashboardMainTableActions } from './DashboardMainTableActions';
 import { hasValidRequiredFilters } from '../utils/queryString';
 import { DashboardDetailsCard } from './DashboardDetailsCard';
-
-interface IJobTemplateModify {
-  time_taken_manually_execute_minutes: number;
-  time_taken_create_automation_minutes: number;
-}
+import {
+  IJobTemplateModify,
+  TEMPLATE_TIME_MAX_MINUTES,
+  TEMPLATE_TIME_MIN_MINUTES,
+  useTemplateTimesSave,
+} from '../views/useTemplateTimesSave';
+import { useSetTemplateValuesDialog } from '../common/useSetTemplateValuesDialog';
 
 // Uses 1610px instead of PageDashboard's 1662px to account for card padding
 const GRID_COLUMN_WIDTH = 1610 / 24; // ~67px per column
@@ -45,6 +41,33 @@ const TdWrapper = styled.div`
   padding-block-end: var(--pf-t--global--spacer--control--vertical--default);
 `;
 
+/** Explains why the export is unavailable, or undefined when it can be used. */
+function getExportUnavailableReason(
+  t: TFunction,
+  state: { loading: boolean; hasItems: boolean; hasCostState: boolean; filtersValid: boolean }
+) {
+  if (state.loading) return t('Report data is loading.');
+  if (!state.filtersValid) return t('Select values for all required filters to export.');
+  if (!state.hasItems) return t('No data available to export.');
+  if (!state.hasCostState) return t('Cost settings are not available.');
+  return undefined;
+}
+
+/** Keeps the bulk update off while the table may show stale data or invalid filters. */
+function getSetTemplateValuesDisabledReason(
+  t: TFunction,
+  state: { loading: boolean; filtersValid: boolean }
+) {
+  if (state.loading) return t('Report data is loading.');
+  if (!state.filtersValid) return t('Select values for all required filters.');
+  return undefined;
+}
+
+/** Only admins may set template values, and only when the table has results. */
+function canSetTemplateValues(user: AwxUser | null | undefined, hasItems: boolean) {
+  return !!user?.is_superuser && hasItems;
+}
+
 export function DashboardMainTableCard(props: IAutomationDashboardView) {
   const {
     mainTableView,
@@ -61,12 +84,11 @@ export function DashboardMainTableCard(props: IAutomationDashboardView) {
   } = props;
   const { t } = useTranslation();
   const { activeAwxUser } = useAwxActiveUser();
-  const putRequest = usePutRequest<IJobTemplateModify, IJobTemplateModify>();
-  const alertToaster = usePageAlertToaster();
 
   const ref = useRef<HTMLDivElement>(null);
   const [columns, setColumns] = useState(1);
   const filtersValid = hasValidRequiredFilters(toolbarFilters, mainTableView.filterState);
+  const hasItems = (mainTableView.itemCount ?? 0) > 0;
   const calculateGridColumns = (width: number) =>
     Math.max(1, Math.floor(width / GRID_COLUMN_WIDTH));
 
@@ -78,81 +100,22 @@ export function DashboardMainTableCard(props: IAutomationDashboardView) {
     setColumns(calculateGridColumns(entry.contentRect.width));
   });
 
-  const [errors, setErrors] = useState<Record<
-    number,
-    Partial<Record<keyof IJobTemplateModify, string>>
-  > | null>(null);
-
-  const onTableInputChange = async (
-    item: IJobTemplate,
-    columnKey: keyof IJobTemplateModify,
-    value: number
-  ) => {
-    setErrors(null);
-    const templateName = item.template_name;
-    const data = {
-      time_taken_manually_execute_minutes: item.time_taken_manually_execute_minutes,
-      time_taken_create_automation_minutes: item.time_taken_create_automation_minutes,
-      [columnKey]: value,
-    };
-    let updatedData: IJobTemplateModify;
-    try {
-      updatedData = await putRequest(
-        metricsAPI`/dashboard_reports/template_metadata/${item.id.toString()}/`,
-        data as IJobTemplateModify
-      );
-    } catch (err) {
-      const { genericErrors, fieldErrors } = awxErrorAdapter(err);
-      alertToaster.addAlert({
-        variant: 'danger',
-        title: t('Failed to update template metadata for {{templateName}}.', { templateName }),
-        children: (
-          <>
-            {genericErrors.map((e) => (
-              <div key={String(e.message)}>{e.message}</div>
-            ))}
-          </>
-        ),
-        timeout: 5000,
-      });
-      setErrors({
-        [item.id]: fieldErrors.reduce<Partial<Record<keyof IJobTemplateModify, string>>>(
-          (acc, e) => ({ ...acc, [e.name]: String(e.message) }),
-          {}
-        ),
-      });
-      return;
-    }
-
-    mainTableView.updateItem({ ...item, ...updatedData });
-
-    alertToaster.addAlert({
-      variant: 'success',
-      title: t('Template metadata for {{templateName}} updated successfully.', { templateName }),
-      timeout: 5000,
-    });
-
-    // Refresh: a failure here does not undo the save.
-    try {
-      await refresh();
-    } catch {
-      alertToaster.addAlert({
-        variant: 'warning',
-        title: t('Update saved but failed to refresh view.'),
-        timeout: 5000,
-      });
-    }
-  };
+  const templateTimes = useTemplateTimesSave(mainTableView, refresh);
+  const { errors, onTableInputChange, registerPendingEdit, editVersion } = templateTimes;
+  const openSetTemplateValuesDialog = useSetTemplateValuesDialog(refresh, templateTimes);
 
   const tableInputField = (columnKey: keyof IJobTemplateModify, item: IJobTemplate) => (
     <div style={{ width: `${TIME_COLUMN_WIDTH}px` }}>
       <DashboardTableInputField
+        // Remounts after a bulk update, dropping any unsaved or invalid local edit
+        key={`${columnKey}_${item.id}_${editVersion}`}
         id={`${columnKey}_${item.id}`}
-        min={1}
-        max={1000000}
+        min={TEMPLATE_TIME_MIN_MINUTES}
+        max={TEMPLATE_TIME_MAX_MINUTES}
         type={'integer'}
         value={item[columnKey]}
-        onChange={(value: number) => void onTableInputChange(item, columnKey, value)}
+        onChange={(value: number) => onTableInputChange(item, columnKey, value)}
+        registerPendingEdit={registerPendingEdit}
         error={errors?.[item.id]?.[columnKey]}
       />
     </div>
@@ -258,14 +221,24 @@ export function DashboardMainTableCard(props: IAutomationDashboardView) {
     },
   ];
 
-  const exportButton = (
-    <DashboardExportButton
-      exportType={'csv'}
+  const tableActions = (
+    <DashboardMainTableActions
       title={t('Export as CSV')}
       icon={ExportIcon}
-      isDisabled={loading || !(mainTableView.itemCount ?? 0) || !costState || !filtersValid}
+      exportDisabledReason={getExportUnavailableReason(t, {
+        loading,
+        hasItems,
+        hasCostState: !!costState,
+        filtersValid,
+      })}
       onExport={exportCsv}
-    ></DashboardExportButton>
+      canSetTemplateValues={canSetTemplateValues(activeAwxUser, hasItems)}
+      setTemplateValuesDisabledReason={getSetTemplateValuesDisabledReason(t, {
+        loading,
+        filtersValid,
+      })}
+      onSetTemplateValues={openSetTemplateValuesDialog}
+    ></DashboardMainTableActions>
   );
 
   return (
@@ -276,7 +249,7 @@ export function DashboardMainTableCard(props: IAutomationDashboardView) {
       canCollapse={false}
       disableBodyPadding
       style={{ gridColumn: `span ${MAIN_TABLE_FULL_SPAN}` }}
-      headerControls={exportButton}
+      headerControls={tableActions}
     >
       <CardBody>
         <DashboardTableToolbarRow
@@ -333,7 +306,6 @@ export function DashboardMainTableCard(props: IAutomationDashboardView) {
       <CardBody>
         <PageTable<IJobTemplate>
           keyFn={(item) => item.id}
-          autoHidePagination
           disableBodyPadding
           tableColumns={tableColumns}
           errorStateTitle={t('Error loading data.')}

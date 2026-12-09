@@ -138,6 +138,10 @@ const mockData: Record<string, unknown> = {
       },
     ],
   },
+  '/api/v2/job_templates/1/instance_groups/': {
+    count: 1,
+    results: [{ id: 7, name: 'jt-default-ig' }],
+  },
   '/api/v2/workflow_job_template_nodes/unsavedNode123/credentials/': { count: 0, results: [] },
   '/api/v2/workflow_job_template_nodes/unsavedNode123/labels/': { count: 0, results: [] },
   '/api/v2/workflow_job_template_nodes/unsavedNode123/instance_groups/': { count: 0, results: [] },
@@ -370,7 +374,7 @@ describe('useGetInitialValues', () => {
         resource: {
           identifier: '550e8400-e29b-41d4-a716-446655440000',
           all_parents_must_converge: false,
-          extra_data: {},
+          extra_data: { initial: 'resource' },
           diff_mode: false,
           forks: 0,
           job_type: 'run',
@@ -399,6 +403,10 @@ describe('useGetInitialValues', () => {
     expect(initialValues.nodeTypeStep.node_type).toBe(RESOURCE_TYPE.job);
     expect(initialValues.nodePromptsStep).toBeDefined();
     expect(initialValues.nodePromptsStep?.prompt?.credentials).toBeDefined();
+    expect(initialValues.nodePromptsStep?.prompt?.original?.extra_data).toEqual({
+      initial: 'resource',
+    });
+    expect(initialValues.nodePromptsStep?.prompt?.original?.template_id).toBe(1);
   });
 
   it('should return initial values for a saved job template node fetching credentials and labels', async () => {
@@ -437,6 +445,7 @@ describe('useGetInitialValues', () => {
 
     expect(initialValues.nodeTypeStep.node_convergence).toBe('all');
     expect(initialValues.nodeTypeStep.node_alias).toBe('my-node');
+    expect(initialValues.nodePromptsStep?.prompt?.original?.template_id).toBe(1);
     expect(initialValues.nodePromptsStep?.prompt?.original?.credentials).toEqual(
       expect.arrayContaining([expect.objectContaining({ name: 'Node SSH' })])
     );
@@ -446,6 +455,103 @@ describe('useGetInitialValues', () => {
     expect(initialValues.nodePromptsStep?.prompt?.original?.instance_groups).toEqual(
       expect.arrayContaining([expect.objectContaining({ name: 'default' })])
     );
+  });
+
+  it('should prefill instance groups from the job template when the node has none', async () => {
+    testOverrides.set('/api/v2/job_templates/1/launch/', {
+      ask_credential_on_launch: true,
+      ask_instance_groups_on_launch: true,
+      ask_inventory_on_launch: false,
+      ask_variables_on_launch: false,
+      survey_enabled: false,
+      defaults: { instance_groups: [] },
+    });
+
+    const newNode = {
+      getId: () => 'unsavedNode-ig-defaults',
+      getData: () => ({
+        launch_data: undefined,
+        survey_data: undefined,
+        resource: {
+          identifier: '',
+          all_parents_must_converge: false,
+          extra_data: {},
+          summary_fields: {
+            unified_job_template: {
+              id: 1,
+              name: 'Template With IG',
+              unified_job_type: RESOURCE_TYPE.job,
+              timeout: 0,
+            },
+          },
+        },
+      }),
+    } as never;
+
+    const { result } = renderHook(() => useGetInitialValues());
+    const initialValues = await result.current(newNode);
+
+    expect(initialValues.nodePromptsStep?.prompt?.instance_groups).toEqual([
+      { id: 7, name: 'jt-default-ig' },
+    ]);
+  });
+  it.each([
+    { snapshot: { persisted: 'original' }, edited: {}, description: 'non-empty' },
+    { snapshot: {}, edited: { draft: 'unsaved' }, description: 'empty' },
+  ])(
+    'preserves a $description original extra_data snapshot when reopening',
+    async ({ snapshot, edited }) => {
+      const node = {
+        getId: () => '42',
+        getData: () => ({
+          launch_data: { original: { extra_data: snapshot } },
+          resource: {
+            identifier: 'existing-node',
+            extra_data: edited,
+            summary_fields: {
+              unified_job_template: {
+                id: 1,
+                name: 'Demo Template',
+                unified_job_type: RESOURCE_TYPE.job,
+              },
+            },
+          },
+        }),
+      } as never;
+
+      const { result } = renderHook(() => useGetInitialValues());
+      const initialValues = await result.current(node);
+
+      expect(initialValues.nodePromptsStep?.prompt?.original?.extra_data).toEqual(snapshot);
+    }
+  );
+
+  it('keeps the persisted template ID when reopening a node edited to another template', async () => {
+    const node = {
+      getId: () => '42',
+      getData: () => ({
+        launch_data: { original: { extra_data: { persisted: 'value' }, template_id: 17 } },
+        resource: {
+          identifier: 'existing-node',
+          extra_data: {},
+          summary_fields: {
+            unified_job_template: {
+              id: 1,
+              name: 'Edited Template',
+              unified_job_type: RESOURCE_TYPE.job,
+            },
+          },
+        },
+      }),
+    } as never;
+
+    const { result } = renderHook(() => useGetInitialValues());
+    const initialValues = await result.current(node);
+
+    expect(initialValues.nodePromptsStep?.prompt?.original).toMatchObject({
+      extra_data: { persisted: 'value' },
+      template_id: 17,
+    });
   });
 
   it('should use hidePromptStep path when launch config has no prompts', async () => {
@@ -853,5 +959,184 @@ describe('useGetInitialValues', () => {
     // When both defaults and prompt are undefined, parseStringToTagArray('') is called
     expect(initialValues.nodePromptsStep?.prompt?.job_tags).toEqual([]);
     expect(initialValues.nodePromptsStep?.prompt?.skip_tags).toEqual([]);
+  });
+
+  it('should prefill null node prompts from the job template launch defaults', async () => {
+    testOverrides.set('/api/v2/job_templates/1/launch/', {
+      ask_credential_on_launch: true,
+      ask_timeout_on_launch: true,
+      ask_limit_on_launch: true,
+      ask_forks_on_launch: true,
+      ask_verbosity_on_launch: true,
+      ask_job_slice_count_on_launch: true,
+      ask_job_type_on_launch: true,
+      ask_diff_mode_on_launch: true,
+      ask_scm_branch_on_launch: true,
+      survey_enabled: false,
+      defaults: {
+        timeout: 3000,
+        limit: 'webservers',
+        forks: 5,
+        verbosity: 2,
+        job_slice_count: 3,
+        job_type: 'check',
+        diff_mode: true,
+        scm_branch: 'release',
+      },
+    });
+
+    const node = {
+      getId: () => '42',
+      getData: () => ({
+        launch_data: undefined,
+        resource: {
+          identifier: 'existing-node',
+          all_parents_must_converge: false,
+          extra_data: {},
+          timeout: null,
+          limit: null,
+          forks: null,
+          verbosity: null,
+          job_slice_count: null,
+          job_type: null,
+          diff_mode: null,
+          scm_branch: null,
+          summary_fields: {
+            unified_job_template: {
+              id: 1,
+              name: 'Demo Template',
+              unified_job_type: RESOURCE_TYPE.job,
+            },
+          },
+        },
+      }),
+    } as never;
+
+    const { result } = renderHook(() => useGetInitialValues());
+    const initialValues = await result.current(node);
+    const prompt = initialValues.nodePromptsStep?.prompt;
+
+    expect(prompt?.timeout).toBe(3000);
+    expect(prompt?.limit).toBe('webservers');
+    expect(prompt?.forks).toBe(5);
+    expect(prompt?.verbosity).toBe(2);
+    expect(prompt?.job_slice_count).toBe(3);
+    expect(prompt?.job_type).toBe('check');
+    expect(prompt?.diff_mode).toBe(true);
+    expect(prompt?.scm_branch).toBe('release');
+  });
+
+  it('should keep an explicit node prompt override instead of the job template default', async () => {
+    testOverrides.set('/api/v2/job_templates/1/launch/', {
+      ask_timeout_on_launch: true,
+      ask_limit_on_launch: true,
+      ask_forks_on_launch: true,
+      survey_enabled: false,
+      defaults: {
+        timeout: 3000,
+        limit: 'webservers',
+        forks: 5,
+      },
+    });
+
+    const node = {
+      getId: () => '42',
+      getData: () => ({
+        launch_data: undefined,
+        resource: {
+          identifier: 'existing-node',
+          all_parents_must_converge: false,
+          extra_data: {},
+          timeout: 0,
+          limit: 'db-only',
+          forks: 1,
+          summary_fields: {
+            unified_job_template: {
+              id: 1,
+              name: 'Demo Template',
+              unified_job_type: RESOURCE_TYPE.job,
+            },
+          },
+        },
+      }),
+    } as never;
+
+    const { result } = renderHook(() => useGetInitialValues());
+    const initialValues = await result.current(node);
+    const prompt = initialValues.nodePromptsStep?.prompt;
+
+    expect(prompt?.timeout).toBe(0);
+    expect(prompt?.limit).toBe('db-only');
+    expect(prompt?.forks).toBe(1);
+  });
+
+  it('should use legacy scalar fallbacks when launch defaults omit a field', async () => {
+    testOverrides.set('/api/v2/job_templates/1/launch/', {
+      ask_timeout_on_launch: true,
+      ask_forks_on_launch: true,
+      survey_enabled: false,
+      defaults: {},
+    });
+
+    const node = {
+      getId: () => '42',
+      getData: () => ({
+        launch_data: undefined,
+        resource: {
+          identifier: 'existing-node',
+          all_parents_must_converge: false,
+          extra_data: {},
+          timeout: null,
+          forks: null,
+          summary_fields: {
+            unified_job_template: {
+              id: 1,
+              name: 'Demo Template',
+              unified_job_type: RESOURCE_TYPE.job,
+            },
+          },
+        },
+      }),
+    } as never;
+
+    const { result } = renderHook(() => useGetInitialValues());
+    const initialValues = await result.current(node);
+    const prompt = initialValues.nodePromptsStep?.prompt;
+
+    expect(prompt?.timeout).toBe(0);
+    expect(prompt?.forks).toBe(0);
+  });
+
+  it('should keep an in-session prompt edit ahead of the job template default', async () => {
+    testOverrides.set('/api/v2/job_templates/1/launch/', {
+      ask_timeout_on_launch: true,
+      survey_enabled: false,
+      defaults: { timeout: 3000 },
+    });
+
+    const node = {
+      getId: () => '42',
+      getData: () => ({
+        launch_data: { timeout: 15 },
+        resource: {
+          identifier: 'existing-node',
+          all_parents_must_converge: false,
+          extra_data: {},
+          timeout: null,
+          summary_fields: {
+            unified_job_template: {
+              id: 1,
+              name: 'Demo Template',
+              unified_job_type: RESOURCE_TYPE.job,
+            },
+          },
+        },
+      }),
+    } as never;
+
+    const { result } = renderHook(() => useGetInitialValues());
+    const initialValues = await result.current(node);
+
+    expect(initialValues.nodePromptsStep?.prompt?.timeout).toBe(15);
   });
 });

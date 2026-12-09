@@ -1,10 +1,12 @@
 import { PageWizard, PageWizardStep, usePageAlertToaster } from '@ansible/ansible-ui-framework';
+import { useOptions } from '@ansible/common-ui/crud/useOptions';
 import { action, useVisualizationController } from '@patternfly/react-topology';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { awxErrorAdapter } from '../../../../common/adapters/awxErrorAdapter';
+import { awxAPI } from '../../../../common/api/awx-utils';
 import { SurveyStep } from '../../../../common/SurveyStep';
-import type { WorkflowNode } from '../../../../interfaces/WorkflowNode';
+import { ActionsResponse, OptionsResponse } from '../../../../interfaces/OptionsResponse';
 import { RESOURCE_TYPE } from '../constants';
 import { useCloseSidebar, useGetInitialValues } from '../hooks';
 import type { GraphNode, GraphNodeData, PromptFormValues, WizardFormValues } from '../types';
@@ -16,17 +18,105 @@ import {
   shouldHideOtherStep,
 } from './helpers';
 import { buildEffectivePrompt } from './buildEffectivePrompt';
+import { mergeNodeOriginalResources } from './mergeNodeOriginalResources';
 import { NodePromptsStep } from './NodePromptsStep';
 import { NodeReviewStep } from './NodeReviewStep';
 import { NodeTypeStep } from './NodeTypeStep';
-import {
-  validateJobTemplateRequirements,
-  validateRequiredCredentialTypes,
-} from './validationHelpers';
+import { validateNodePromptsStep, validateNodeTypeStep } from './validationHelpers';
 
 type StepContent = Partial<WizardFormValues> | { prompt: Partial<PromptFormValues> };
 type StepName = 'nodeTypeStep' | 'nodePromptsStep';
 type WizardStep = Record<StepName, StepContent>;
+
+function getResourceOrganization(resource: WizardFormValues['resource']) {
+  if (!resource || !('organization' in resource)) {
+    return undefined;
+  }
+  return resource.organization ?? null;
+}
+
+function buildNodeEditData({
+  formValues,
+  nodeData,
+  initialNodeOriginalResources,
+}: {
+  formValues: WizardFormValues;
+  nodeData: GraphNodeData;
+  initialNodeOriginalResources: PromptFormValues['original'] | undefined;
+}): { nodeName: string; nodeAlias: string; nodeToEdit: GraphNodeData } {
+  const latestNodeOriginalResources = nodeData.launch_data?.original;
+  const nodeOriginalResources = mergeNodeOriginalResources(
+    initialNodeOriginalResources,
+    latestNodeOriginalResources,
+    nodeData.resource
+  );
+  const originalTemplateId =
+    nodeOriginalResources?.template_id ??
+    nodeData.resource.summary_fields?.unified_job_template?.id;
+
+  const {
+    approval_name,
+    approval_description,
+    node_type,
+    resource,
+    approval_timeout,
+    node_alias,
+    node_convergence,
+    node_days_to_keep,
+    launch_config,
+    prompt,
+    survey,
+  } = formValues;
+
+  const { effectivePrompt } = buildEffectivePrompt({
+    originalTemplateId,
+    newResourceId: resource?.id ? Number(resource.id) : undefined,
+    prompt,
+    launchConfig: launch_config,
+    nodeOriginalResources,
+    resourceOrganization: getResourceOrganization(resource),
+    resourceNode: nodeData.resource,
+  });
+
+  const nodeName = getValueBasedOnJobType(node_type, resource?.name || '', approval_name);
+  const nodeIdentifier = replaceIdentifier(nodeData.resource.identifier, node_alias);
+  const nodeToEdit: GraphNodeData = {
+    ...nodeData,
+    resource: {
+      ...nodeData.resource,
+      all_parents_must_converge: node_convergence === 'all',
+      identifier: nodeIdentifier,
+      extra_data: {
+        days: node_days_to_keep,
+      },
+      summary_fields: {
+        ...nodeData.resource.summary_fields,
+        unified_job_template: {
+          id: Number(resource?.id || -1),
+          name: nodeName,
+          description: getValueBasedOnJobType(
+            node_type,
+            resource?.description || '',
+            approval_description
+          ),
+          unified_job_type: node_type,
+          timeout: approval_timeout,
+        },
+      },
+    },
+    launch_data: effectivePrompt,
+    survey_data: survey,
+  };
+
+  if (node_type !== RESOURCE_TYPE.workflow_approval) {
+    delete nodeToEdit.resource.summary_fields?.unified_job_template?.timeout;
+  }
+  if (!hasDaysToKeep(resource)) {
+    nodeToEdit.resource.extra_data = {};
+  }
+
+  return { nodeName, nodeAlias: node_alias, nodeToEdit };
+}
 
 export function NodeEditWizard({ node }: { node: GraphNode }) {
   const { t } = useTranslation();
@@ -34,6 +124,9 @@ export function NodeEditWizard({ node }: { node: GraphNode }) {
   const closeSidebar = useCloseSidebar();
   const getInitialValues = useGetInitialValues();
   const [initialValues, setInitialValues] = useState<WizardStep | null>(null);
+  const { data: optionsData } = useOptions<OptionsResponse<ActionsResponse>>(
+    awxAPI`/workflow_job_template_nodes/`
+  );
 
   const alertToaster = usePageAlertToaster();
 
@@ -69,9 +162,12 @@ export function NodeEditWizard({ node }: { node: GraphNode }) {
       id: 'nodeTypeStep',
       label: t('Node details'),
       inputs: <NodeTypeStep />,
-      validate: (wizardData: Partial<WizardFormValues>) => {
-        validateJobTemplateRequirements(t, wizardData);
-      },
+      validate: async (formData: object, wizardData: object) =>
+        validateNodeTypeStep(
+          t,
+          formData as Partial<WizardFormValues>,
+          wizardData as Partial<WizardFormValues>
+        ),
     },
     {
       id: 'nodePromptsStep',
@@ -98,15 +194,13 @@ export function NodeEditWizard({ node }: { node: GraphNode }) {
         }
         return true;
       },
-      validate: (wizardData: Partial<WizardFormValues>) => {
-        // Prefer the live wizard data's requiredCredentialTypes so that validation reflects
-        // the currently selected template, not the template that was loaded when the wizard
-        // was first opened (which is stale if the user switched templates mid-edit).
-        const requiredCredentialTypes =
-          wizardData.prompt?.requiredCredentialTypes ||
-          initialValues?.nodePromptsStep?.prompt?.requiredCredentialTypes ||
-          [];
-        validateRequiredCredentialTypes(t, wizardData, requiredCredentialTypes);
+      validate: (formData: object, wizardData: object) => {
+        validateNodePromptsStep(
+          t,
+          formData as Partial<WizardFormValues>,
+          wizardData as Partial<WizardFormValues>,
+          initialValues?.nodePromptsStep?.prompt?.requiredCredentialTypes || []
+        );
       },
     },
     {
@@ -128,75 +222,18 @@ export function NodeEditWizard({ node }: { node: GraphNode }) {
   ];
 
   const handleSubmit = async (formValues: WizardFormValues) => {
-    const nodeData = node.getData() as { resource: WorkflowNode };
-    const nodeOriginalResources = initialValues?.nodePromptsStep?.prompt?.original;
-    const originalTemplateId = nodeData.resource.summary_fields?.unified_job_template?.id;
-
-    const {
-      approval_name,
-      approval_description,
-      node_type,
-      resource,
-      approval_timeout,
-      node_alias,
-      node_convergence,
-      node_days_to_keep,
-      launch_config,
-      prompt,
-      survey,
-    } = formValues;
-
-    const { effectivePrompt } = buildEffectivePrompt({
-      originalTemplateId,
-      newResourceId: resource?.id ? Number(resource.id) : undefined,
-      prompt,
-      launchConfig: launch_config,
-      nodeOriginalResources,
-      resourceOrganization:
-        resource && 'organization' in resource ? (resource.organization ?? null) : undefined,
+    const nodeData = node.getData() as GraphNodeData;
+    const initialNodeOriginalResources = initialValues?.nodePromptsStep?.prompt?.original;
+    const { nodeAlias, nodeName, nodeToEdit } = buildNodeEditData({
+      formValues,
+      nodeData,
+      initialNodeOriginalResources,
     });
-
-    const nodeName = getValueBasedOnJobType(node_type, resource?.name || '', approval_name);
-    const nodeIdentifier = replaceIdentifier(nodeData.resource.identifier, node_alias);
-    const nodeToEdit: GraphNodeData = {
-      ...nodeData,
-      resource: {
-        ...nodeData.resource,
-        all_parents_must_converge: node_convergence === 'all',
-        identifier: nodeIdentifier,
-        extra_data: {
-          days: node_days_to_keep,
-        },
-        summary_fields: {
-          ...nodeData.resource.summary_fields,
-          unified_job_template: {
-            id: Number(resource?.id || -1),
-            name: nodeName,
-            description: getValueBasedOnJobType(
-              node_type,
-              resource?.description || '',
-              approval_description
-            ),
-            unified_job_type: node_type,
-            timeout: approval_timeout,
-          },
-        },
-      },
-      launch_data: effectivePrompt,
-      survey_data: survey,
-    };
-
-    if (node_type !== RESOURCE_TYPE.workflow_approval) {
-      delete nodeToEdit.resource.summary_fields?.unified_job_template?.timeout;
-    }
-    if (!hasDaysToKeep(resource)) {
-      nodeToEdit.resource.extra_data = {};
-    }
 
     // Fix race condition: without action(), node updates are async and non-atomic.
     // The save operation could read stale node data if it executes mid-update, losing changes.
     action(() => {
-      node.setLabel(getNodeLabel(nodeName, node_alias));
+      node.setLabel(getNodeLabel(nodeName, nodeAlias));
       node.setData(nodeToEdit);
       node.setState({ modified: true });
       controller.setState({ ...controller.getState(), modified: true });
@@ -219,6 +256,7 @@ export function NodeEditWizard({ node }: { node: GraphNode }) {
       stepDefaults={initialValues}
       errorAdapter={awxErrorAdapter}
       title={t('Edit step')}
+      optionsData={optionsData}
     />
   );
 }

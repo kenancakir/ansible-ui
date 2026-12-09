@@ -59,6 +59,35 @@ describe('edaErrorAdapter', () => {
     expect(result.genericErrors).toEqual([{ message: 'Error' }]);
   });
 
+  it('should use the first detail entry when detail is an array', () => {
+    const error = new RequestError(
+      'Validation failed',
+      undefined,
+      400,
+      {},
+      { detail: ['First detail', 'Second detail'] }
+    );
+    const result = edaErrorAdapter(error);
+    expect(result.genericErrors).toEqual([{ message: 'First detail' }]);
+  });
+
+  it('should ignore non-string non_field_errors and flatten nested object field errors', () => {
+    const error = new RequestError(
+      'Validation failed',
+      undefined,
+      400,
+      {},
+      { non_field_errors: [42, 'real error'], extra: { nested: true } }
+    );
+    const result = edaErrorAdapter(error);
+    expect(result.genericErrors).toEqual([{ message: 'real error' }]);
+    expect(result.fieldErrors).toEqual([{ name: 'extra.nested', message: 'true' }]);
+  });
+
+  it('should return empty arrays for unknown error shapes', () => {
+    expect(edaErrorAdapter('not-an-error')).toEqual({ genericErrors: [], fieldErrors: [] });
+  });
+
   it('should deal with "errors" errors as generic errors', () => {
     const error = new RequestError(
       'Errors',
@@ -71,6 +100,73 @@ describe('edaErrorAdapter', () => {
     expect(result.genericErrors.length).toBe(1);
     expect(result.fieldErrors.length).toBe(0);
     expect(result.genericErrors).toEqual([{ message: 'Generic non-field error' }]);
+  });
+
+  it('should handle inputs as generic errors when it is an array of strings', () => {
+    const error = new RequestError('Input error', undefined, 400, {}, { inputs: ['Error'] });
+    const result = edaErrorAdapter(error);
+    expect(result.genericErrors).toEqual([{ message: 'Error' }]);
+    expect(result.fieldErrors.length).toBe(0);
+  });
+
+  it('should map nested credential inputs to inputs.<field> form field names', () => {
+    const error = new RequestError(
+      'Validation failed',
+      undefined,
+      400,
+      {},
+      {
+        inputs: {
+          aws_access_key: [
+            "This field can't include HTML tags, script markup, or unsafe URI schemes.",
+          ],
+        },
+      }
+    );
+    const result = edaErrorAdapter(error);
+    expect(result.genericErrors.length).toBe(0);
+    expect(result.fieldErrors).toEqual([
+      {
+        name: 'inputs.aws_access_key',
+        message: "This field can't include HTML tags, script markup, or unsafe URI schemes.",
+      },
+    ]);
+  });
+
+  it('should handle inputs as field errors when values are strings', () => {
+    const error = new RequestError(
+      'Input error',
+      undefined,
+      400,
+      {},
+      { inputs: { host: 'Host is required' } }
+    );
+    const result = edaErrorAdapter(error);
+    expect(result.fieldErrors).toEqual([{ name: 'inputs.host', message: 'Host is required' }]);
+  });
+
+  it('should flatten arbitrarily nested field errors', () => {
+    const error = new RequestError(
+      'Validation failed',
+      undefined,
+      400,
+      {},
+      { config: { timeout: ['Must be positive'] } }
+    );
+    const result = edaErrorAdapter(error);
+    expect(result.fieldErrors).toEqual([{ name: 'config.timeout', message: 'Must be positive' }]);
+  });
+
+  it('should stringify primitive field error values', () => {
+    const error = new RequestError('Validation failed', undefined, 400, {}, { retries: 0 });
+    const result = edaErrorAdapter(error);
+    expect(result.fieldErrors).toEqual([{ name: 'retries', message: '0' }]);
+  });
+
+  it('should ignore empty validation arrays', () => {
+    const error = new RequestError('Validation failed', undefined, 400, {}, { name: [] });
+    const result = edaErrorAdapter(error);
+    expect(result.fieldErrors.length).toBe(0);
   });
 });
 
@@ -87,5 +183,18 @@ describe('useEdaErrorMessageParser', () => {
     const result = parseError(error);
     expect(result.message).toBe('Name is required');
     expect(result.parsedErrors).toEqual([{ message: 'Name is required' }]);
+  });
+
+  it('should use the fallback message when multiple errors are present', () => {
+    const error = new RequestError(
+      'Validation failed',
+      undefined,
+      400,
+      {},
+      { name: ['Name is required'], email: ['Email is invalid'] }
+    );
+    const parseError = useEdaErrorMessageParser();
+    expect(parseError(error, 'Could not save').message).toBe('Could not save');
+    expect(parseError(error).message).toBe('Unknown error');
   });
 });

@@ -126,6 +126,7 @@ export function EditJobTemplate() {
         onSubmit={onSubmit}
         onCancel={() => pageNavigate(AwxRoute.JobTemplateDetails, { params: { id } })}
         defaultValue={defaultValues}
+        optionsUrl={awxAPI`/job_templates/`}
       >
         <JobTemplateInputs jobtemplate={defaultValues} />
       </AwxPageForm>
@@ -189,6 +190,7 @@ export function CreateJobTemplate() {
         onSubmit={onSubmit}
         onCancel={() => void navigate(-1)}
         defaultValue={defaultValues}
+        optionsUrl={awxAPI`/job_templates/`}
       >
         <JobTemplateInputs />
       </AwxPageForm>
@@ -219,7 +221,7 @@ async function submitCredentials(
   );
 
   const associatePromise = await Promise.all(associateCredentials);
-  return Promise.all([disassociatePromise, associatePromise]);
+  return [disassociatePromise, associatePromise];
 }
 
 async function submitLabels(template: JobTemplate, labels: Label[]) {

@@ -1,3 +1,4 @@
+import type { ReactElement } from 'react';
 import { renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useSelectInventory } from './useSelectInventory';
@@ -56,7 +57,7 @@ describe('useSelectInventory', () => {
 
     result.current(onSelect);
 
-    const dialogElement = mockSetDialog.mock.calls[0][0] as React.ReactElement<{
+    const dialogElement = mockSetDialog.mock.calls[0][0] as ReactElement<{
       title: string;
     }>;
     expect(dialogElement.props.title).toBe('Select inventory');
@@ -68,7 +69,7 @@ describe('useSelectInventory', () => {
 
     result.current(onSelect);
 
-    const dialogElement = mockSetDialog.mock.calls[0][0] as React.ReactElement<{
+    const dialogElement = mockSetDialog.mock.calls[0][0] as ReactElement<{
       onSelect: (inventory: Inventory) => void;
     }>;
     expect(dialogElement.props.onSelect).toBe(onSelect);
@@ -89,9 +90,23 @@ describe('useSelectInventory', () => {
 
     result.current(onSelect);
 
-    const dialogElement = mockSetDialog.mock.calls[0][0] as React.ReactElement;
+    const dialogElement = mockSetDialog.mock.calls[0][0] as ReactElement;
     expect(dialogElement).toBeTruthy();
     expect((dialogElement.type as { name?: string }).name).toBe('SelectInventory');
+  });
+
+  it('invokes parent onSelect when dialog reports an inventory choice', () => {
+    const { result } = renderHook(() => useSelectInventory());
+    const onSelect = vi.fn();
+    const inventory = { id: 4, name: 'Prod' } as Inventory;
+
+    result.current(onSelect);
+
+    const dialogElement = mockSetDialog.mock.calls[0][0] as ReactElement<{
+      onSelect: (inventory: Inventory) => void;
+    }>;
+    dialogElement.props.onSelect(inventory);
+    expect(onSelect).toHaveBeenCalledWith(inventory);
   });
 
   it('should forward different onSelect callbacks on subsequent calls', () => {
@@ -102,10 +117,10 @@ describe('useSelectInventory', () => {
     result.current(onSelectFirst);
     result.current(onSelectSecond);
 
-    const firstDialog = mockSetDialog.mock.calls[0][0] as React.ReactElement<{
+    const firstDialog = mockSetDialog.mock.calls[0][0] as ReactElement<{
       onSelect: (inventory: Inventory) => void;
     }>;
-    const secondDialog = mockSetDialog.mock.calls[1][0] as React.ReactElement<{
+    const secondDialog = mockSetDialog.mock.calls[1][0] as ReactElement<{
       onSelect: (inventory: Inventory) => void;
     }>;
     expect(firstDialog.props.onSelect).toBe(onSelectFirst);
