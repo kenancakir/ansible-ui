@@ -21,6 +21,7 @@ import { InstanceGroup } from '../../../interfaces/InstanceGroup';
 import { JobTemplate } from '../../../interfaces/JobTemplate';
 import { AwxRoute } from '../../../main/AwxRoutes';
 import { WebhookService } from '../components/WebhookService';
+import { TemplateFoldersDetail } from '../folders/TemplateFoldersDetail';
 
 const DangerText = styled.span`
   color: ${getPatternflyColor('danger')};
@@ -331,6 +332,7 @@ export function TemplateDetails(props: { templateId?: string; disableScroll?: bo
           ))}
         </LabelGroup>
       </PageDetail>
+      <TemplateFoldersDetail folders={summaryFields.folders} />
       <PageDetail
         label={t('Job tags')}
         isEmpty={!template.job_tags}

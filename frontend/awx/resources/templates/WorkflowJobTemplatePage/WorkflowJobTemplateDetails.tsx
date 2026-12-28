@@ -14,6 +14,7 @@ import { WorkflowJobTemplate } from '../../../interfaces/WorkflowJobTemplate';
 import { AwxRoute } from '../../../main/AwxRoutes';
 import { Sparkline } from '../components/Sparkline';
 import { WebhookService } from '../components/WebhookService';
+import { TemplateFoldersDetail } from '../folders/TemplateFoldersDetail';
 
 export function WorkflowJobTemplateDetails(props: {
   templateId?: string;
@@ -177,6 +178,7 @@ export function WorkflowJobTemplateDetails(props: {
           ))}
         </LabelGroup>
       </PageDetail>
+      <TemplateFoldersDetail folders={summaryFields.folders} />
       <PageDetail
         label={t('Job tags')}
         helpText={t(

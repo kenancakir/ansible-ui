@@ -41,6 +41,7 @@ export function getJobTemplateDefaultValues(
     job_tags: parseStringToTagArray(template.job_tags || '') || [],
     job_type: template.job_type || 'run',
     labels: template.summary_fields?.labels?.results || [],
+    folders: template.summary_fields?.folders || [],
     limit: template.limit || '',
     name: template.name || '',
     organization: template.organization ?? undefined,

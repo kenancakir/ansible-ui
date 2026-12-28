@@ -431,6 +431,9 @@ describe('AWX route definition hooks', () => {
       AwxRoute.WorkflowJobTemplateAddUsers,
       AwxRoute.WorkflowJobTemplateManageUsers,
       AwxRoute.WorkflowJobTemplateLaunchWizard,
+      AwxRoute.CreateTemplateFolder,
+      AwxRoute.EditTemplateFolder,
+      AwxRoute.TemplateFolder,
     ]);
   });
 });

@@ -18,9 +18,18 @@ import { awxAPI } from '../../common/api/awx-utils';
 import { useDomainsStore } from '../../common/domains/useDomains';
 import { useAwxView } from '../../common/useAwxView';
 import { JobTemplate } from '../../interfaces/JobTemplate';
+import { TemplateFolder } from '../../interfaces/TemplateFolder';
 import { ActionsResponse, OptionsResponse } from '../../interfaces/OptionsResponse';
 import { WorkflowJobTemplate } from '../../interfaces/WorkflowJobTemplate';
 import { AwxRoute } from '../../main/AwxRoutes';
+import { useTemplateFolderToolbarActions } from './folders/hooks/useTemplateFolderToolbarActions';
+import {
+  actionsForItemsOfKind,
+  isTemplateItem,
+  TemplateListItem,
+} from './folders/templateListItems';
+import { useTemplateFolderRows, useTemplateFolderScope } from './folders/useTemplateListFolders';
+import { useTemplateListColumns } from './folders/useTemplateListColumns';
 import { useDeleteTemplates } from './hooks/useDeleteTemplates';
 import { useTemplateActions } from './hooks/useTemplateActions';
 import { useTemplateColumns } from './hooks/useTemplateColumns';
@@ -32,6 +41,13 @@ export type TemplatesListProps = {
   inventoryId?: string;
   credentialsId?: string;
   executionEnvironmentId?: string;
+  /** Only show the templates placed directly in this folder */
+  folder?: TemplateFolder;
+  /**
+   * Show folders as rows above the templates, like a file browser.
+   * The top level then lists the templates that are in no folder. Searching lists all matching templates.
+   */
+  showFolders?: boolean;
 };
 
 export function TemplatesList(props: Readonly<TemplatesListProps>) {
@@ -47,6 +63,11 @@ export function TemplatesList(props: Readonly<TemplatesListProps>) {
     executionEnvironmentId: props.executionEnvironmentId,
   });
   const tableColumns = useTemplateColumns();
+  const listColumns = useTemplateListColumns(tableColumns);
+  const { showFolderRows, setIsSearching, folderQuery } = useTemplateFolderScope({
+    folder: props.folder,
+    showFolders: props.showFolders,
+  });
   const getQueryParams = (
     projectId?: string,
     inventoryId?: string,
@@ -81,6 +102,7 @@ export function TemplatesList(props: Readonly<TemplatesListProps>) {
         props.executionEnvironmentId
       ),
       or__labels__name: focusLabels,
+      ...folderQuery,
     },
 
     toolbarFilters,
@@ -103,8 +125,13 @@ export function TemplatesList(props: Readonly<TemplatesListProps>) {
 
   usePersistentFilters('templates');
   const deleteTemplates = useDeleteTemplates(view.unselectItemsAndRefresh);
+  const folderToolbarActions = useTemplateFolderToolbarActions({
+    folder: props.folder,
+    showFolders: props.showFolders,
+    onTemplatesChanged: view.unselectItemsAndRefresh,
+  });
 
-  const toolbarActions = useMemo<IPageAction<JobTemplate | WorkflowJobTemplate>[]>(
+  const templateToolbarActions = useMemo<IPageAction<JobTemplate | WorkflowJobTemplate>[]>(
     () => [
       {
         type: PageActionType.Dropdown,
@@ -152,6 +179,8 @@ export function TemplatesList(props: Readonly<TemplatesListProps>) {
           },
         ],
       },
+      ...folderToolbarActions.createActions,
+      ...folderToolbarActions.selectionActions,
       {
         type: PageActionType.Button,
         selection: PageActionSelection.Multiple,
@@ -165,6 +194,7 @@ export function TemplatesList(props: Readonly<TemplatesListProps>) {
       canCreateJobTemplate,
       canCreateWFJobTemplate,
       deleteTemplates,
+      folderToolbarActions,
       getPageUrl,
       props.inventoryId,
       props.projectId,
@@ -172,45 +202,89 @@ export function TemplatesList(props: Readonly<TemplatesListProps>) {
     ]
   );
 
-  const rowActions = useTemplateActions({
+  const templateRowActions = useTemplateActions({
     onTemplatesDeleted: view.unselectItemsAndRefresh,
     onTemplateCopied: view.refresh,
   });
-
+  const { tableProps, rowActions } = useTemplateFolderRows({
+    view,
+    folder: props.folder,
+    showFolderRows,
+    setIsSearching,
+    templateRowActions,
+  });
+  const toolbarActions = useMemo(
+    () => actionsForItemsOfKind(templateToolbarActions, isTemplateItem),
+    [templateToolbarActions]
+  );
   if (isLoadingPermissions) return <PageLoadingTable />;
 
   return (
-    <PageTable<JobTemplate | WorkflowJobTemplate>
+    <PageTable<TemplateListItem>
       id="awx-job-templates-table"
       toolbarFilters={toolbarFilters}
       toolbarActions={toolbarActions}
-      tableColumns={tableColumns}
+      tableColumns={listColumns}
       rowActions={rowActions}
       errorStateTitle={t('Error loading templates')}
       emptyState={
-        activeDomains.length > 0 ? (
-          <PageTableEmptyState
-            title={t('No templates match the selected domains')}
-            description={t('Please select a different domain or clear the current selection.')}
-          />
-        ) : canCreateJobTemplate || canCreateWFJobTemplate ? (
-          <PageTableEmptyState
-            title={t('No templates yet')}
-            description={t('Create a template to populate this list.')}
-          >
-            <PageActionsPinned actions={toolbarActions.slice(0, 1)} />
-          </PageTableEmptyState>
-        ) : (
-          <PageTableEmptyState
-            title={t('No templates yet')}
-            description={t(
-              'Job template creation requires project access. You are not currently assigned to any projects. Additionally, you do not have permissions to create a workflow job template. Please contact your organization administrator if there is an issue with your access.'
-            )}
-          />
-        )
+        <TemplatesEmptyState
+          isFolder={Boolean(props.folder)}
+          hasActiveDomains={activeDomains.length > 0}
+          canCreateTemplate={canCreateJobTemplate || canCreateWFJobTemplate}
+          createActions={templateToolbarActions.slice(0, 1)}
+        />
       }
       {...view}
+      {...tableProps}
       defaultSubtitle={t('Template')}
+    />
+  );
+}
+
+function TemplatesEmptyState(
+  props: Readonly<{
+    isFolder: boolean;
+    hasActiveDomains: boolean;
+    canCreateTemplate: boolean;
+    createActions: IPageAction<JobTemplate | WorkflowJobTemplate>[];
+  }>
+) {
+  const { t } = useTranslation();
+  if (props.isFolder) {
+    return (
+      <PageTableEmptyState
+        title={t('No templates in this folder')}
+        description={t(
+          'Select templates in the list of all templates and use "Add to folder" to place them here.'
+        )}
+      />
+    );
+  }
+  if (props.hasActiveDomains) {
+    return (
+      <PageTableEmptyState
+        title={t('No templates match the selected domains')}
+        description={t('Please select a different domain or clear the current selection.')}
+      />
+    );
+  }
+  if (props.canCreateTemplate) {
+    return (
+      <PageTableEmptyState
+        title={t('No templates yet')}
+        description={t('Create a template to populate this list.')}
+      >
+        <PageActionsPinned actions={props.createActions} />
+      </PageTableEmptyState>
+    );
+  }
+  return (
+    <PageTableEmptyState
+      title={t('No templates yet')}
+      description={t(
+        'Job template creation requires project access. You are not currently assigned to any projects. Additionally, you do not have permissions to create a workflow job template. Please contact your organization administrator if there is an issue with your access.'
+      )}
     />
   );
 }

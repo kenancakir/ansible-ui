@@ -1,4 +1,5 @@
 import { JobTemplate as SwaggerJobTemplate } from './generated-from-swagger/api';
+import { TemplateFolderSummary } from './TemplateFolder';
 import { Label } from './Label';
 import { Project } from './Project';
 import { SummaryFieldCredential } from './summary-fields/summary-fields';
@@ -126,6 +127,7 @@ export interface JobTemplate
     copy: string;
   };
   summary_fields: {
+    folders?: TemplateFolderSummary[];
     organization?: {
       id: number;
       name: string;

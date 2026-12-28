@@ -1,4 +1,5 @@
 import { Project } from './Project';
+import { TemplateFolderSummary } from './TemplateFolder';
 import { WorkflowJobTemplate as SwaggerWorkflowJobTemplate } from './generated-from-swagger/api';
 import { SummaryFieldCredential, SummaryFieldsByUser } from './summary-fields/summary-fields';
 
@@ -46,6 +47,7 @@ export interface WorkflowJobTemplate
     launch: string;
   };
   summary_fields: {
+    folders?: TemplateFolderSummary[];
     webhook_credential?: SummaryFieldCredential;
     labels: { count: number; results: { id: number; name: string }[] };
     inventory: {
@@ -141,6 +143,7 @@ export interface WorkflowJobTemplateForm
   job_tags: { name: string; value: string; label: string }[];
   webhook_credential: SummaryFieldCredential | null;
   labels: { id: number; name: string }[] | [];
+  folders?: { id: number; name: string }[];
   inventory: {
     name: string;
     id: number;

@@ -39,6 +39,7 @@ export interface JobTemplateForm
   isWebhookEnabled: boolean;
   job_tags: { name: string; value: string; label: string }[];
   labels: Label[];
+  folders?: { id: number; name: string }[];
   playbook: string;
   project: number;
   related: JobTemplateRelatedFields;

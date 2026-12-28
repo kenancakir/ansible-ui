@@ -27,6 +27,9 @@ export enum AwxRoute {
 
   // Resources
   Templates = 'awx-templates',
+  TemplateFolder = 'awx-template-folder',
+  CreateTemplateFolder = 'awx-create-template-folder',
+  EditTemplateFolder = 'awx-edit-template-folder',
   CreateJobTemplate = 'awx-create-job-template',
   CreateWorkflowJobTemplate = 'awx-create-workflow-job-template',
   EditJobTemplate = 'awx-edit-template',

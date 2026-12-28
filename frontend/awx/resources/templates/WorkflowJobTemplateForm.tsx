@@ -28,6 +28,7 @@ import {
 import { AwxRoute } from '../../main/AwxRoutes';
 import { parseStringToTagArray, stringifyTags } from './JobTemplateFormHelpers';
 import { WorkflowJobTemplateInputs } from './WorkflowJobTemplateInputs';
+import { submitTemplateFolders } from './folders/templateFolderUtils';
 
 export function EditWorkflowJobTemplate() {
   const { t } = useTranslation();
@@ -47,7 +48,7 @@ export function EditWorkflowJobTemplate() {
   const onSubmit: PageFormSubmitHandler<WorkflowJobTemplateForm> = async (
     values: WorkflowJobTemplateForm
   ) => {
-    const { labels, ...rest } = values;
+    const { labels, folders, ...rest } = values;
 
     await requestPatch<WorkflowJobTemplateForm>(awxAPI`/workflow_job_templates/${id.toString()}/`, {
       ...rest,
@@ -62,6 +63,7 @@ export function EditWorkflowJobTemplate() {
     });
 
     await submitLabels(workflowJobTemplate as WorkflowJobTemplate, labels);
+    await submitTemplateFolders(workflowJobTemplate as WorkflowJobTemplate, folders);
     clearCacheByKey(awxAPI`/workflow_job_templates/${id.toString()}/`);
     pageNavigate(AwxRoute.WorkflowJobTemplateDetails, { params: { id: id.toString() } });
   };
@@ -84,6 +86,7 @@ export function EditWorkflowJobTemplate() {
       job_tags: parseStringToTagArray(workflowJobTemplate.job_tags ?? ''),
       organization: workflowJobTemplate?.organization ?? null,
       labels: workflowJobTemplate.summary_fields?.labels?.results || [],
+      folders: workflowJobTemplate.summary_fields?.folders || [],
       limit: workflowJobTemplate.limit ?? '',
       name: workflowJobTemplate.name || '',
       scm_branch: workflowJobTemplate.scm_branch ?? '',
@@ -143,7 +146,7 @@ export function CreateWorkflowJobTemplate() {
   const { clearCacheByKey } = useClearCache();
 
   const onSubmit: PageFormSubmitHandler<WorkflowJobTemplateForm> = async (values) => {
-    const { labels, webhook_credential, ...rest } = values;
+    const { labels, folders, webhook_credential, ...rest } = values;
 
     const template = await postRequest(awxAPI`/workflow_job_templates/`, {
       ...rest,
@@ -157,6 +160,9 @@ export function CreateWorkflowJobTemplate() {
     });
 
     await submitLabels(template, labels);
+    if (folders && folders.length > 0) {
+      await submitTemplateFolders(template, folders);
+    }
     clearCacheByKey(awxAPI`/labels/`);
 
     pageNavigate(AwxRoute.WorkflowVisualizer, {

@@ -14,6 +14,7 @@ import { PageFormLabelSelect } from '../../common/PageFormLabelSelect';
 import { WorkflowJobTemplateForm } from '../../interfaces/WorkflowJobTemplate';
 import { PageFormInventorySelect } from '../inventories/components/PageFormInventorySelect';
 import { WebhookSubForm } from './components/WebhookSubForm';
+import { PageFormTemplateFolderSelect } from './folders/PageFormTemplateFolderSelect';
 import { PageFormGroup } from '@ansible/ansible-ui-framework/PageForm/Inputs/PageFormGroup';
 
 export function WorkflowJobTemplateInputs(
@@ -24,6 +25,7 @@ export function WorkflowJobTemplateInputs(
   const { workflowJobTemplate } = props;
   const { setValue } = useFormContext<WorkflowJobTemplateForm>();
   const isWebhookEnabled = useWatch<WorkflowJobTemplateForm>({ name: 'isWebhookEnabled' });
+  const organization = useWatch<WorkflowJobTemplateForm, 'organization'>({ name: 'organization' });
   useEffect(() => {
     if (!isWebhookEnabled) {
       setValue('webhook_service', undefined);
@@ -89,6 +91,10 @@ export function WorkflowJobTemplateInputs(
         additionalControls={
           <PageFormCheckbox label={t('Prompt on launch')} name="ask_labels_on_launch" />
         }
+      />
+      <PageFormTemplateFolderSelect<WorkflowJobTemplateForm>
+        name="folders"
+        organizationId={organization}
       />
       <PageFormCreatableSelect<WorkflowJobTemplateForm>
         id="job_tags-form-group"

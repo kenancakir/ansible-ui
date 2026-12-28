@@ -20,6 +20,10 @@ import {
 import { TemplateTeamAccess } from '../../resources/templates/TemplatePage/TemplateTeamAccess';
 import { TemplateUserAccess } from '../../resources/templates/TemplatePage/TemplateUserAccess';
 import { Templates } from '../../resources/templates/Templates';
+import {
+  CreateTemplateFolder,
+  EditTemplateFolder,
+} from '../../resources/templates/folders/TemplateFolderForm';
 import { WorkflowJobTemplateAddUsers } from '../../resources/templates/WorkflowJobTemplateAddUsers';
 import { WorkflowJobTemplateAssignTeams } from '../../resources/templates/WorkflowJobTemplateAssignTeams';
 import {
@@ -331,6 +335,26 @@ export function useAwxTemplateRoutes() {
               id: AwxRoute.WorkflowJobTemplateLaunchWizard,
               path: ':id/launch',
               element: <LaunchTemplate jobType="workflow_job_templates" />,
+            },
+          ],
+        },
+        {
+          path: 'folders',
+          children: [
+            {
+              id: AwxRoute.CreateTemplateFolder,
+              path: 'create',
+              element: <CreateTemplateFolder />,
+            },
+            {
+              id: AwxRoute.EditTemplateFolder,
+              path: ':folderId/edit',
+              element: <EditTemplateFolder />,
+            },
+            {
+              id: AwxRoute.TemplateFolder,
+              path: ':folderId',
+              element: <Templates />,
             },
           ],
         },

@@ -24,6 +24,7 @@ import { Project } from '../../interfaces/Project';
 import { PageFormInventorySelect } from '../inventories/components/PageFormInventorySelect';
 import { PageFormProjectSelect } from '../projects/components/PageFormProjectSelect';
 import { PageFormPlaybookSelect } from './components/PageFormPlaybookSelect';
+import { PageFormTemplateFolderSelect } from './folders/PageFormTemplateFolderSelect';
 import { WebhookSubForm } from './components/WebhookSubForm';
 import { useURLSearchParams } from '@ansible/ansible-ui-framework/components/useURLSearchParams';
 
@@ -193,6 +194,10 @@ export function JobTemplateInputs(props: Readonly<{ jobtemplate?: JobTemplateFor
         additionalControls={
           <PageFormCheckbox label={t('Prompt on launch')} name="ask_labels_on_launch" />
         }
+      />
+      <PageFormTemplateFolderSelect<JobTemplateForm>
+        name="folders"
+        organizationId={jobtemplate?.organization}
       />
       <PageFormTextInput<JobTemplateForm>
         placeholder={t('Enter number of forks')}

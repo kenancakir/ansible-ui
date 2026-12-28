@@ -26,6 +26,7 @@ import { Label } from '../../interfaces/Label';
 import { Organization } from '../../interfaces/Organization';
 import { AwxRoute } from '../../main/AwxRoutes';
 import { getJobTemplateDefaultValues, stringifyTags } from './JobTemplateFormHelpers';
+import { submitTemplateFolders } from './folders/templateFolderUtils';
 import { JobTemplateInputs } from './JobTemplateInputs';
 
 export function EditJobTemplate() {
@@ -59,6 +60,7 @@ export function EditJobTemplate() {
     const {
       credentials,
       labels,
+      folders,
       instance_groups,
       webhook_key,
       webhook_url,
@@ -86,6 +88,7 @@ export function EditJobTemplate() {
 
     promises.push(submitCredentials(jobTemplate as JobTemplate, credentials));
     promises.push(submitLabels(jobTemplate as JobTemplate, labels));
+    promises.push(submitTemplateFolders(jobTemplate as JobTemplate, folders));
     promises.push(submitInstanceGroups(id, instance_groups));
     await Promise.all(promises);
     // Drop stale template + /launch/ SWR entries so launch Review shows updated fields
@@ -145,7 +148,8 @@ export function CreateJobTemplate() {
   const { clearCacheByKey } = useClearCache();
 
   const onSubmit: PageFormSubmitHandler<JobTemplateForm> = async (values) => {
-    const { credentials, labels, instance_groups, webhook_key, webhook_url, ...rest } = values;
+    const { credentials, labels, folders, instance_groups, webhook_key, webhook_url, ...rest } =
+      values;
     const formValues = {
       ...rest,
       project: values.project,
@@ -170,6 +174,9 @@ export function CreateJobTemplate() {
     }
     if (instance_groups && instance_groups.length > 0) {
       promises.push(submitInstanceGroups(template.id, instance_groups));
+    }
+    if (folders && folders.length > 0) {
+      promises.push(submitTemplateFolders(template, folders));
     }
     if (promises.length > 0) await Promise.all(promises);
 
