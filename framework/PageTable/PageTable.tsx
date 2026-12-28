@@ -97,6 +97,11 @@ export type PageTableCommonProps<T extends object> = {
   autoHidePagination?: boolean;
 
   isSelected?: (item: T) => boolean;
+  /**
+   * Return false for items that cannot be selected, such as group rows.
+   * Their rows render without a checkbox in the table view and are skipped by select all.
+   */
+  isSelectable?: (item: T) => boolean;
   isSelectMultiple?: boolean;
   selectedItems?: T[];
   selectItem?: (item: T) => void;
@@ -368,6 +373,7 @@ function PageTableView<T extends object>(props: PageTableProps<T>) {
     selectItem,
     unselectItem,
     isSelected,
+    isSelectable,
     isSelectMultiple,
     keyFn,
     rowActions,
@@ -506,7 +512,7 @@ function PageTableView<T extends object>(props: PageTableProps<T>) {
                 key={keyFn ? keyFn(item) : rowIndex}
                 columns={tableColumns}
                 item={item}
-                isItemSelected={isSelected?.(item)}
+                isItemSelected={isSelectable?.(item) === false ? undefined : isSelected?.(item)}
                 isSelectMultiple={isSelectMultiple}
                 selectItem={selectItem}
                 unselectItem={unselectItem}
@@ -547,6 +553,7 @@ function TableHead<T extends object>(props: {
   setExpandColumnWidth: Dispatch<SetStateAction<number>>;
   pageItems?: T[];
   isSelected?: (item: T) => boolean;
+  isSelectable?: (item: T) => boolean;
   selectItems?: (items: T[]) => void;
   unselectAll?: () => void;
 }) {
@@ -562,9 +569,14 @@ function TableHead<T extends object>(props: {
     expandedRow,
     pageItems,
     isSelected,
+    isSelectable,
     selectItems,
     unselectAll,
   } = props;
+  const selectableItems = useMemo(
+    () => (pageItems ?? []).filter((item) => isSelectable?.(item) !== false),
+    [isSelectable, pageItems]
+  );
 
   const [_scrollableState, setScrollableState] = useScrollableState();
 
@@ -653,14 +665,14 @@ function TableHead<T extends object>(props: {
             select={{
               onSelect: (_event, isSelecting) => {
                 if (isSelecting) {
-                  selectItems?.(pageItems ?? []);
+                  selectItems?.(selectableItems);
                 } else {
                   unselectAll?.();
                 }
               },
               isSelected:
-                pageItems && pageItems.length > 0
-                  ? pageItems.every((item) => isSelected?.(item))
+                selectableItems.length > 0
+                  ? selectableItems.every((item) => isSelected?.(item))
                   : false,
             }}
           ></Th>

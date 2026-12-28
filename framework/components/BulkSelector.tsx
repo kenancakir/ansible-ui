@@ -18,6 +18,8 @@ export interface BulkSelectorProps<T> {
   selectItems?: (items: T[]) => void;
   unselectAll?: () => void;
   keyFn: (item: T) => string | number;
+  /** Optional: Return false for page items that cannot be selected. They are skipped when selecting the page. */
+  isSelectable?: (item: T) => boolean;
   selectNoneText?: string;
   /** Optional: Max selections permitted in a table. The bulk selector is disabled based on this value.
    */
@@ -30,7 +32,11 @@ export function BulkSelector<T extends object>(props: BulkSelectorProps<T>) {
   const isSmallOrLarger = useBreakpoint('sm');
   const [translations] = useFrameworkTranslations();
 
-  const { pageItems, selectedItems, selectItems, unselectAll, maxSelections } = props;
+  const { selectedItems, selectItems, unselectAll, maxSelections, isSelectable } = props;
+  const pageItems = useMemo(
+    () => props.pageItems?.filter((item) => isSelectable?.(item) !== false),
+    [isSelectable, props.pageItems]
+  );
 
   const allPageItemsSelected =
     props.itemCount !== undefined &&

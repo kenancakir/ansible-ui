@@ -26,6 +26,25 @@ describe('BulkSelector', () => {
     expect(selectItems).toHaveBeenCalledWith(pageItems);
   });
 
+  it('skips page items that are not selectable', async () => {
+    const user = userEvent.setup();
+    const selectItems = vi.fn();
+
+    render(
+      <BulkSelector
+        itemCount={2}
+        pageItems={pageItems}
+        selectedItems={[]}
+        selectItems={selectItems}
+        isSelectable={(item) => item.id !== '1'}
+        keyFn={(item) => item.id}
+      />
+    );
+
+    await user.click(screen.getByTestId('select-all'));
+    expect(selectItems).toHaveBeenCalledWith([{ id: '2' }]);
+  });
+
   it('clears all selections when every page item is selected', async () => {
     const user = userEvent.setup();
     const unselectAll = vi.fn();

@@ -326,6 +326,27 @@ describe('PageTable Component', () => {
     expect(selectItems).toHaveBeenCalledWith(mockItems);
   });
 
+  it('should render rows that are not selectable without a checkbox and skip them in select all', async () => {
+    const user = userEvent.setup();
+    const selectItems = vi.fn();
+
+    renderPageTable({
+      showSelect: true,
+      isSelected: () => false,
+      isSelectable: (item) => item.id !== 1,
+      selectedItems: [],
+      selectItem: vi.fn(),
+      unselectItem: vi.fn(),
+      selectItems,
+      unselectAll: vi.fn(),
+    });
+
+    expect(within(screen.getByTestId('row-id-1')).queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('row-id-2')).getByRole('checkbox')).toBeInTheDocument();
+    await user.click(within(screen.getByTestId('selections-column-header')).getByRole('checkbox'));
+    expect(selectItems).toHaveBeenCalledWith([mockItems[1]]);
+  });
+
   it('should call unselectAll when header checkbox is clicked while all selected', async () => {
     const user = userEvent.setup();
     const unselectAll = vi.fn();

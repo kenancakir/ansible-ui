@@ -39,6 +39,7 @@ export type PageToolbarProps<T extends object> = {
   perPageOptions?: PerPageOptions[];
 
   isSelected?: (item: T) => boolean;
+  isSelectable?: (item: T) => boolean;
   selectedItems?: T[];
   selectItem?: (item: T) => void;
   unselectItem?: (item: T) => void;
